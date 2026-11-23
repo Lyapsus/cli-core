@@ -7,7 +7,7 @@ import * as v from "valibot"
 import { answerEntity } from "../../cli/answer-entity.js"
 import { environmentOf, inCommandRun, outputFor, runBudgetOf } from "../../cli/context.js"
 import { honoursDryRun } from "../../cli/dry-run-guard.js"
-import { FETCH, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS, REMOTE_WRITE } from "../../cli/effects.js"
+import { allowDeletionsOption, FETCH, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS, REMOTE_WRITE } from "../../cli/effects.js"
 import { type Body, itemOf, listOf, renderAnswer, snakeKeys, snakeKeysKeeping } from "../../cli/envelope.js"
 import {
   listQuery,
@@ -374,8 +374,9 @@ const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions):
     "sync --max-pages 20",
   )
     .option("--rescan", "list everything again, every id too, dropping a round in progress")
+    .addOption(allowDeletionsOption())
     .option("--max-pages <pages>", "at most this many requests to the CRM in this run", integer(100_000))
-    .action(async (opts: { maxPages?: number; rescan?: boolean }, command: Command) => {
+    .action(async (opts: { maxPages?: number; rescan?: boolean; allowDeletions?: number }, command: Command) => {
       const { signal } = environmentOf(command)
       await within(command, async (run) => {
         const source = run.source()
@@ -385,6 +386,7 @@ const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions):
           budget: runBudgetOf(command, opts.maxPages),
           ...(signal ? { signal } : {}),
           ...(opts.rescan ? { rescan: true } : {}),
+          ...(opts.allowDeletions ? { allowDeletions: opts.allowDeletions } : {}),
         })
         const stageTasks = await openStageTasks(run.store, run.account, started, {
           history: source.stageHistory !== undefined,
