@@ -20,6 +20,7 @@ import { lackedNeed } from "../cli/messenger/lacks.js"
 import { syncsFirst } from "../cli/messenger/search-sync-options.js"
 import { stdinFieldOf } from "../cli/stdin-field.js"
 import { rootOf } from "../cli/steps.js"
+import { isUpkeep } from "../cli/upkeep.js"
 import { warmEmbedders } from "../embeddings/embed.js"
 import { mcpUrlOf } from "../http/public-url.js"
 import { readOnlyLockOf } from "../ports/app.js"
@@ -39,7 +40,7 @@ import { registerPrompts } from "./prompts.js"
 import { registerResources } from "./resources.js"
 import { harmless, MessengerSession, type SessionOptions } from "./session.js"
 import { answeredWire } from "./stdio-wire.js"
-import { type McpCommand, normal, outputOf, registerCommands, surfaceCommands } from "./surface.js"
+import { answersOf, type McpCommand, normal, outputOf, registerCommands, surfaceCommands } from "./surface.js"
 import { agentJson } from "./text.js"
 import {
   answered,
@@ -284,6 +285,7 @@ export const createServer = (
         connection,
         environment: agentEnvironment,
         caller,
+        ...(one.writes ? {} : { view: {} }),
       }).then(async (answer) => {
         finish?.("error" in answer && !harmless(answer.error.error.code))
         await held?.catch(() => undefined)
@@ -315,7 +317,8 @@ export const createServer = (
     writes: one.writes,
     availability: one.availability,
     input: one.input,
-    ...(one.output ? { output: outputOf(one.output) } : {}),
+    ...(one.output ? { output: outputOf(one.output), answers: answersOf(one.output) } : {}),
+    ...(isUpkeep(findCommand(root, one.path)) ? { upkeep: true } : {}),
     run: async (args, ctx) => {
       const startedAt = Date.now()
       // The caller's trace reaches the run, its send journal lines and its record, as `TRACEPARENT` does.
@@ -377,6 +380,7 @@ export const createServer = (
       session,
       withStore: context.withStore,
       targets,
+      view: {},
       log: audit,
       around: (key, definition, work) => {
         refreshPermissions()

@@ -42,3 +42,19 @@ it("uses quiet terminal defaults in CI, TERM=dumb and NO_COLOR; machine mode nev
   expect(resolveOutput({ tty: true, env: {}, color: true }).color).toBe(true)
   expect(resolveOutput({ tty: true, env: { FORCE_COLOR: "1" }, json: true, color: true }).color).toBe(false)
 })
+
+describe("an agent's run", () => {
+  const answer = { item: { ref: "msg:max/7/1/1", provider: "max", account: "7", edited_at: null }, meta: {} }
+
+  it("captures the answer whole: the run that captures it decides whether it goes out lean", () => {
+    let got: unknown
+    resolveOutput({ json: true, capture: (value) => (got = value) }).renderer.result(answer)
+    expect(got).toEqual(answer)
+  })
+
+  it("never leans --json on stdout", () => {
+    const streams = captureStreams()
+    resolveOutput({ json: true, streams }).renderer.result(answer)
+    expect(JSON.parse(streams.stdout.join(""))).toEqual(answer)
+  })
+})

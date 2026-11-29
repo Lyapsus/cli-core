@@ -21,6 +21,7 @@ export type { CommandAvailability } from "../cli/command-availability.js"
 import { lentConnection } from "../cli/messenger/serve-relay.js"
 import type { RunOptions } from "../cli/program.js"
 import type { StdinField } from "../cli/stdin-field.js"
+import type { AgentViewOptions } from "../output-detail.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import { newRunId } from "../runs/run.js"
 import type { RunCaller } from "../runs/run-context.js"
@@ -57,6 +58,8 @@ export interface AgentContext {
   environment?: Readonly<Record<string, unknown>>
   /** Who made the call (`callerOf`); the run records it rather than this server's environment. */
   caller?: RunCaller
+  /** The answer goes out lean (`agentView`): cli-core's own servers set it on a read. */
+  view?: AgentViewOptions
 }
 
 /** @experimental */
@@ -132,6 +135,43 @@ interface Field {
   positional: boolean
   /** Given to the command on stdin, not as an argument. */
   stdin?: true
+  /** `ref` in place of this argument: one of the two is needed. */
+  either?: string
+}
+
+/**
+ * cli-core's commands that read one record by the reference an answer gives: an agent passes it as `ref` (55 calls of
+ * `documents show` over MCP, 6 of `messages show`), so `ref` stands for the first argument. The CLI takes it there.
+ */
+const REF_OPENERS = new Set([
+  "messages show",
+  "messages context",
+  "chats show",
+  "contacts show",
+  "conversations show",
+  "tasks show",
+  "documents show",
+  "meetings show",
+  "meetings passage",
+  "people show",
+  "organizations show",
+  "deals show",
+  "leads show",
+])
+
+/** The first argument made optional with `ref` beside it, for a command of `REF_OPENERS`. */
+const withRef = (info: CommandInfo, fields: Field[]): Field[] => {
+  const [first, ...rest] = fields
+  if (!REF_OPENERS.has(info.path.join(" ")) || !first?.positional || !first.required) return fields
+  if (fields.some((field) => field.name === "ref")) return fields
+  const ref: Field = {
+    ...first,
+    name: "ref",
+    required: false,
+    schema: text(`the ref an answer gave, in place of ${first.name}; one of the two is needed`),
+    either: first.name,
+  }
+  return [{ ...first, required: false }, ref, ...rest]
 }
 
 const optionKind = (option: OptionInfo, long: string): ValueKind => {
@@ -248,7 +288,7 @@ const fieldsOf = (
     if (!fields.some((existing) => existing.name === field.name)) fields.push(field)
   }
   if (offline && info.effects?.remote === "read" && info.offline !== false) fields.push(OFFLINE)
-  return fields.filter((field) => !omit.includes(field.name))
+  return withRef(info, fields).filter((field) => !omit.includes(field.name))
 }
 
 const schemaOf = (fields: readonly Field[]) =>
@@ -318,6 +358,15 @@ const argvOf = (
   const known = new Map(fields.map((field) => [field.name, field]))
   for (const name of Object.keys(input))
     if (!known.has(name)) throw new CliError("validation_error", `${info.path.join(" ")}: no argument "${name}"`)
+  for (const field of fields) {
+    if (field.either === undefined) continue
+    const [ref, named] = [input[field.name], input[field.either]]
+    if (ref === undefined && named === undefined)
+      throw new CliError("validation_error", `${info.path.join(" ")}: "${field.either}" or "ref" is required`)
+    if (ref !== undefined && named !== undefined && ref !== named)
+      throw new CliError("validation_error", `${info.path.join(" ")}: give "${field.either}" or "ref", not both`)
+    if (ref !== undefined && named !== undefined) input = { ...input, [field.name]: undefined }
+  }
   const options: string[] = []
   const positionals: string[] = []
   let given: string | undefined
@@ -412,6 +461,7 @@ export const runCommandForAgent = async (
           authority: levels !== undefined && authorityAllowed(levels),
           botApi: levels !== undefined && botApiAllowed(levels),
           ...((ctx.caller ?? currentCaller()) ? { caller: ctx.caller ?? currentCaller() } : {}),
+          ...(ctx.view ? { view: ctx.view } : {}),
         },
         // Opened only when the command asks: a read the store answers never connects.
         ...(lend

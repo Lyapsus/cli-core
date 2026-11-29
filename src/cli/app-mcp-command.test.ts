@@ -35,7 +35,15 @@ const answering = (name: string, effects: typeof FETCH, answer: (command: Comman
 
 const events = () => {
   const group = new Command("events").description("events")
-  group.addCommand(answering("list", REMOTE_READ, () => ({ events: 2 })))
+  group.addCommand(answering("list", REMOTE_READ, () => ({ events: 2, cancelled: null, tags: [] })))
+  group.addCommand(answering("update", REMOTE_WRITE, () => ({ updated: true, note: null })))
+  group.addCommand(
+    annotate(new Command("show"), { effects: REMOTE_READ, output: { entity: "event" } }).action(function (
+      this: Command,
+    ) {
+      renderAnswer(this, outputFor(this), itemOf({ ref: "event:1", title: "Plan", location: null, attendees: [] }))
+    }),
+  )
   group.addCommand(answering("delete", REMOTE_WRITE, () => ({ deleted: true })))
   return group
 }
@@ -125,6 +133,33 @@ describe("appMcpCommand", () => {
     )
   })
 
+  it("answers a report whole, its empty fields too, and a write whole", async () => {
+    const { text } = await serve(
+      ["work", "mcp", "serve"],
+      [call(2, "cal_read", "events list"), call(3, "cal_write", "events update"), call(4, "cal_read", "doctor")],
+    )
+    expect(text(2).item).toEqual({ events: 2, cancelled: null, tags: [] })
+    expect(text(3)).toMatchObject({ item: { updated: true, note: null } })
+    expect(text(4).item.profiles).toEqual(expect.any(Array))
+  })
+
+  it("answers an agent's read of records whole with --full or --json=a,b", async () => {
+    const shown = async (...flags: string[]) => {
+      let answer: unknown
+      const agent = { result: (value: unknown) => (answer = value), failure: () => {}, view: {} }
+      await run(["work", "events", "show", "--json", ...flags], definition(), { tty: false, env: home(), agent })
+      return (answer as { item: unknown }).item
+    }
+    expect(await shown()).toEqual({ ref: "event:1", title: "Plan" })
+    expect(await shown("--full")).toEqual({ ref: "event:1", title: "Plan", location: null, attendees: [] })
+    expect(await shown("--json=title,location")).toEqual({ title: "Plan", location: null })
+  })
+
+  it("answers a read of records lean", async () => {
+    const { text } = await serve(["work", "mcp", "serve"], [call(2, "cal_read", "events show")])
+    expect(text(2).item).toEqual({ ref: "event:1", title: "Plan" })
+  })
+
   it("**serves the profile's commands with search, read and write**; a fetch is a read, a delete the profile denies is refused", async () => {
     const { result, text } = await serve(
       ["work", "mcp", "serve"],
@@ -147,6 +182,18 @@ describe("appMcpCommand", () => {
     expect(text(4)).toMatchObject({ item: { synced: 3 } })
     expect(result(5)?.isError).toBe(true)
     expect(text(5)).toMatchObject({ error: { code: "permission_error" } })
+  })
+
+  it("**lists cli-core's doctor under service** and the CLI's own commands a line each", async () => {
+    const { text } = await serve(
+      ["work", "mcp", "serve"],
+      [{ id: 2, method: "tools/call", params: { name: "cal_tools_search", arguments: {} } }],
+    )
+    const { items } = text(2) as { items: { command?: string; group?: string; commands?: string[] }[] }
+
+    expect(items.find((one) => one.group === "service")?.commands).toContain("doctor")
+    expect(items.map((one) => one.command)).toEqual(expect.arrayContaining(["events list", "sync"]))
+    expect(items.map((one) => one.command)).not.toContain("doctor")
   })
 
   it("**a CLI's own availability stops a command** the permissions allow, with its reason", async () => {

@@ -5,6 +5,7 @@ import { type Command, Option } from "commander"
 import { type Deadline, type RunBudget, runBudget } from "../background/budget.js"
 import type { MessageEvent } from "../domain/models.js"
 import { resolveOutput } from "../output.js"
+import { type AgentViewOptions, agentView } from "../output-detail.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import type { EventSink } from "../runs/events.js"
@@ -111,6 +112,8 @@ export interface AgentRun {
   botApi?: boolean
   /** Who made the MCP call, as the server received it; the run records it instead of the server's environment. */
   caller?: RunCaller
+  /** Set by cli-core's own servers on a read: the answer goes out lean (`agentView`). */
+  view?: AgentViewOptions
 }
 
 export interface RelayedRun {
@@ -208,6 +211,45 @@ export const outputFieldsOf = (command: Command): { fields?: string } => {
 /** Whether the run asked for one line per item (WC-OUT-24). */
 export const compactOf = (command: Command): boolean => command.optsWithGlobals()[COMPACT_KEY] === true
 
+/**
+ * The entities whose records an agent's read gets lean: a message, a chat, a person, a deal — not a report, a check
+ * or a count, whose empty fields and lists are the answer, even when it carries a `ref`.
+ */
+export const RECORD_ENTITIES: ReadonlySet<string> = new Set([
+  "message",
+  "chat",
+  "contact",
+  "member",
+  "topic",
+  "attachment",
+  "hit",
+  "meeting_hit",
+  "conversation_hit",
+  "mention",
+  "note",
+  "document",
+  "document_entry",
+  "deal",
+  "lead",
+  "crm_person",
+  "crm_organization",
+  "task",
+  "task_card",
+  "meeting",
+  "event",
+])
+
+/**
+ * Where an agent's run takes its answer: lean (`agentView`) for a read whose declared entity is a record entity
+ * (`RECORD_ENTITIES`), unless `--full` or `--json=a,b` asks for every field; as it is for any other answer.
+ */
+const captureFor = (command: Command, agent: AgentRun): ((value: unknown) => void) => {
+  const whole =
+    command.optsWithGlobals<{ full?: boolean }>().full === true || outputFieldsOf(command).fields !== undefined
+  const records = RECORD_ENTITIES.has(metaOf(command).output?.entity ?? "")
+  return agent.view && records && !whole ? (value) => agent.result(agentView(value)) : agent.result
+}
+
 /** For the commands that print but never need settings or a connection. */
 export const outputFor = (command: Command) => {
   const { streams, tty, env, agent } = environmentOf(command)
@@ -217,7 +259,7 @@ export const outputFor = (command: Command) => {
     ...outputFieldsOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     compact: compactOf(command),
-    ...(agent ? { capture: agent.result } : {}),
+    ...(agent ? { capture: captureFor(command, agent) } : {}),
     ...(streams ? { streams } : {}),
     ...(env ? { env } : {}),
     ...(tty === undefined ? {} : { tty }),
@@ -262,7 +304,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     compact: compactOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     ...outputFieldsOf(command),
-    ...(environment.agent ? { capture: environment.agent.result } : {}),
+    ...(environment.agent ? { capture: captureFor(command, environment.agent) } : {}),
     ...(environment.streams ? { streams: environment.streams } : {}),
     ...(environment.tty === undefined ? {} : { tty: environment.tty }),
   })

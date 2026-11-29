@@ -123,6 +123,7 @@ AgentRun · interface · overrides?: readonly string[];
 AgentRun · interface · authority?: boolean;
 AgentRun · interface · botApi?: boolean;
 AgentRun · interface · caller?: RunCaller;
+AgentRun · interface · view?: AgentViewOptions;
 AgentRun · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;

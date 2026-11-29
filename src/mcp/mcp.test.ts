@@ -24,6 +24,7 @@ import { PNG } from "pngjs"
 import * as v from "valibot"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { provide } from "../cli/context.js"
+import { answerSchema } from "../cli/envelope.js"
 import { type Messenger, messengerContext } from "../cli/messenger/context.js"
 import { inboxCommand } from "../cli/messenger/inbox.js"
 import { serverEntry } from "../cli/messenger/mcp-command.js"
@@ -41,6 +42,7 @@ import { ENTITIES } from "../entities/index.js"
 import { placeEngines } from "../kit/engines.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { type ChatSendingMode, writeChatSending } from "../models/chat-sending.js"
+import { agentView } from "../output-detail.js"
 import type { MessengerAdapter, RemoteFile, SendOptions } from "../ports/messenger.js"
 import { listRuns, runsDirFor, startRun } from "../runs/run.js"
 import type { Asker, GuardRequest, SendGuard } from "../sends/guard.js"
@@ -52,6 +54,7 @@ import { embeddingsService } from "../services/embeddings.js"
 import { servicesFor } from "../services/index.js"
 import { refreshMeetingIndex } from "../services/meeting-hit-search.js"
 import { openStore } from "../store/store.js"
+import { asAgentSees } from "../testing/agent-view.js"
 import { pdf } from "../testing/files.js"
 import { freePort, mcpHttpClient as httpClient } from "../testing/mcp-http-client.js"
 import { surfaceOf } from "../testing/mcp-surface.js"
@@ -589,9 +592,9 @@ describe("the MCP server", () => {
       ["1", "archive"],
       ["30", "server"],
     ])
-    expect((await client.describe("search messages"))?.arguments.properties).toHaveProperty("backend")
+    expect((await client.describe("search messages"))?.arguments?.properties).toHaveProperty("backend")
     const plain = await connect(scripted(), { root })
-    expect((await plain.client.describe("search messages"))?.arguments.properties).not.toHaveProperty("backend")
+    expect((await plain.client.describe("search messages"))?.arguments?.properties).not.toHaveProperty("backend")
   })
 
   it("search_all takes backend for its messages: archive never connects, server keeps the server's hits", async () => {
@@ -622,9 +625,9 @@ describe("the MCP server", () => {
     expect(searchMessages).toHaveBeenCalledTimes(1)
     expect(ids(unasked.body).sort()).toEqual(["1", "30"])
 
-    expect((await client.describe("search all"))?.arguments.properties).toHaveProperty("backend")
+    expect((await client.describe("search all"))?.arguments?.properties).toHaveProperty("backend")
     const plain = await connect(scripted(), { root })
-    expect((await plain.client.describe("search all"))?.arguments.properties).not.toHaveProperty("backend")
+    expect((await plain.client.describe("search all"))?.arguments?.properties).not.toHaveProperty("backend")
   })
 
   it("asks the server under messages.server-search readonly, which only reads", async () => {
@@ -680,7 +683,7 @@ describe("the MCP server", () => {
   it("offers sync_first under messages.sync-first readonly, which only fetches", async () => {
     const root = await filledRoot()
     const { client } = await connect(scripted(), { root, config: levels({ "messages.sync-first": "readonly" }) })
-    expect((await client.describe("search messages"))?.arguments.properties).toHaveProperty("sync_first")
+    expect((await client.describe("search messages"))?.arguments?.properties).toHaveProperty("sync_first")
   })
 
   it.each(["deny", "ask"])(
@@ -690,7 +693,7 @@ describe("the MCP server", () => {
       const backend = scripted()
       const { client, call } = await connect(backend, { root, config: levels({ "messages.sync-first": level }) })
       for (const name of ["search messages", "stats messages show", "search conversations"]) {
-        const schema = (await client.describe(name))?.arguments.properties
+        const schema = (await client.describe(name))?.arguments?.properties
         expect(schema).not.toHaveProperty("sync_first")
         expect(schema).not.toHaveProperty("sync_time")
         expect(schema).not.toHaveProperty("max_messages")
@@ -712,7 +715,7 @@ describe("the MCP server", () => {
       config: levels({ "messages.sync-first": "allow" }),
     })
     for (const name of ["search messages", "stats messages show", "search conversations"]) {
-      const schema = (await client.describe(name))?.arguments.properties
+      const schema = (await client.describe(name))?.arguments?.properties
       expect(schema).not.toHaveProperty("sync_first")
       expect(schema).not.toHaveProperty("sync_time")
     }
@@ -748,10 +751,23 @@ describe("the MCP server", () => {
       expect(await client.commands()).toEqual(baseline)
       const found = await client.describe("messages send")
       expect(found?.availability).toMatchObject({ available: false, reason: expect.any(String) })
-      expect(found?.arguments.properties).toHaveProperty("text")
+      expect(found?.arguments?.properties).toHaveProperty("text")
       expect((await call("messages send", { chat: "7", text: "blocked" })).body.error.code).toBe("permission_error")
       expect(backend.opened()).toBe(0)
     }
+  })
+
+  it("**lists cli-core's own upkeep under service** by what built it, and the messenger's commands a line each", async () => {
+    const { raw } = await connect()
+    const result = await raw.callTool({ name: "chat_tools_search", arguments: {} })
+    const { items } = JSON.parse((result.content as { text: string }[])[0]?.text ?? "") as {
+      items: { command?: string; group?: string; commands?: string[] }[]
+    }
+    const service = items.find((one) => one.group === "service")?.commands ?? []
+
+    expect(service).toEqual(expect.arrayContaining(["config show", "store info", "runs list", "doctor"]))
+    expect(service).not.toContain("chats list")
+    expect(items.map((one) => one.command)).toContain("chats list")
   })
 
   it("keeps writes discoverable but unavailable on a read-only profile", async () => {
@@ -761,14 +777,9 @@ describe("the MCP server", () => {
       available: false,
       permission: "messages.send",
     })
-    expect((await client.describe("messages send"))?.arguments.properties).toHaveProperty("text")
+    expect((await client.describe("messages send"))?.arguments?.properties).toHaveProperty("text")
 
-    expect(
-      tools
-        .filter((one) => one.availability?.available !== false)
-        .map((one) => one.command)
-        .sort(),
-    ).toEqual([
+    expect(await client.availableCommands()).toEqual([
       "account devices list",
       "account show",
       "attachments check",
@@ -1046,6 +1057,29 @@ describe("the MCP server", () => {
     expect(telegram.opened()).toBe(1)
   })
 
+  it("answers an agent's read lean, in the envelope `_read` declares, and its write whole", async () => {
+    const { call } = await connect(scripted())
+    const listed = (await call("messages list", { chat: "7" })).body
+    const [item] = listed.items
+    expect(item).toMatchObject({
+      ref: `msg:chat/500/7/${message.id}`,
+      id: message.id,
+      provider: "chat",
+      account: "500",
+      chat_id: "7",
+    })
+    for (const empty of ["edited_at", "reply_to", "forwarded_from", "attachments", "sender_is_me"])
+      expect(item).not.toHaveProperty(empty)
+    expect(listed.page).toEqual({ mode: "cursor", limit: 20, has_more: false })
+    expect(listed.meta).toMatchObject({ run_id: expect.any(String), duration_ms: expect.any(Number), complete: true })
+    expect(v.safeParse(answerSchema(), listed).success).toBe(true)
+    const shown = (await call("chats show", { chat: "7" })).body
+    expect(v.safeParse(answerSchema(), shown).success).toBe(true)
+    expect(v.safeParse(asAgentSees(ENTITIES.chat), shown.item).success).toBe(true)
+    const sent = (await call("messages send", { chat: "7", text: "see you" })).body
+    expect(sent.item.message).toMatchObject({ account: "500", edited_at: null, attachments: [] })
+  })
+
   it("returns message links through the same read-only service and refuses account mismatch", async () => {
     const permalink = vi.fn(async () => ({
       url: "https://provider.example/1",
@@ -1078,6 +1112,18 @@ describe("the MCP server", () => {
       reason: "query.unsupported-field",
     })
     expect((await call("contacts show", { person: "Olga" })).body.item).toMatchObject({ id: "9", name: "Olga" })
+    expect((await call("contacts show", { ref: "Olga" })).body.item).toMatchObject({ id: "9", name: "Olga" })
+  })
+
+  it("**takes `ref` for the reference a show command names otherwise**, and refuses neither or two", async () => {
+    const { call } = await connect()
+
+    expect((await call("chats show", { ref: "7" })).body.item).toEqual(
+      (await call("chats show", { chat: "7" })).body.item,
+    )
+    expect((await call("chats show", {})).body.error).toMatchObject({ code: "validation_error" })
+    expect((await call("chats show", { chat: "7", ref: "8" })).body.error).toMatchObject({ code: "validation_error" })
+    expect((await call("messages show", { ref: "7", message: "5" })).body.error).toBeUndefined()
   })
 
   it("shows a person's profile with the phone whole, and without it for hide_phone", async () => {
@@ -1301,11 +1347,12 @@ describe("the MCP server", () => {
     const listed = await call("mentions list", { query: "kind:phone" })
     expect(listed.isError).toBe(false)
     expect(listed.body.items).toHaveLength(1)
-    const mention = v.parse(ENTITIES.mention, listed.body.items[0])
+    const mention = v.parse(asAgentSees(ENTITIES.mention), listed.body.items[0])
     const shown = await call("mentions show", { id: String(mention.id) })
     expect(shown.isError, JSON.stringify(shown.body)).toBe(false)
-    v.parse(ENTITIES["mention.details"], shown.body.item)
-    const described = await client.describe("mentions show")
+    v.parse(asAgentSees(ENTITIES["mention.details"]), shown.body.item)
+    expect((await client.describe("mentions show"))?.output).toBeUndefined()
+    const described = await client.describe("mentions show", true)
     expect(JSON.stringify(described?.output)).toContain("same_value")
     expect(backend.opened()).toBe(opened)
   })
@@ -1326,7 +1373,7 @@ describe("the MCP server", () => {
     expect(evidence?.writes).toBe(false)
     const first = await call("messages evidence", { chat: "Book", limit: 1 })
     expect(first.isError).toBe(false)
-    v.parse(ENTITIES.evidence_packet, first.body.item)
+    v.parse(asAgentSees(ENTITIES.evidence_packet), first.body.item)
     expect(first.body.item).toMatchObject({
       kind: "chats",
       source: { provider: "chat", account: "500", chat: "7" },
@@ -1488,8 +1535,8 @@ describe("the MCP server", () => {
     expect(body.items).toMatchObject([{ first_message: "msg:chat/500/7/1", messages_count: 1 }])
     expect((await call("conversations list", { chat: "7", query: "messages_count>1" })).body.items).toEqual([])
     const shown = await call("conversations show", { conversation: body.items[0].id })
-    for (const item of body.items) v.parse(ENTITIES.conversation, item)
-    v.parse(ENTITIES["conversation.details"], shown.body.item)
+    for (const item of body.items) v.parse(asAgentSees(ENTITIES.conversation), item)
+    v.parse(asAgentSees(ENTITIES["conversation.details"]), shown.body.item)
     expect(shown.body.item.messages.map((one: { id: string }) => one.id)).toEqual(["1"])
     expect((await call("conversations show", { conversation: "7" })).isError).toBe(true)
     const readiness = (await call("conversations status", {})).body
@@ -1525,7 +1572,7 @@ describe("the MCP server", () => {
     const inferred = models.opened
     const context = await call("messages context", { chat: "7", message: "5", thread: true })
     expect(context.isError).toBe(false)
-    v.parse(ENTITIES.message_context, context.body.item)
+    v.parse(asAgentSees(ENTITIES.message_context), context.body.item)
     expect(context.body.item.items.map((item: { id: string }) => item.id)).toEqual(["1", "3", "5", "6"])
     expect(context.body.item).toMatchObject({ mode: "thread", chain: ["3", "1"], stale: false })
     const located = await call("messages context", { chat: "msg:chat/500/7/5", thread: true })
@@ -1963,7 +2010,9 @@ describe("the MCP server", () => {
     const taken = await call("tasks claim", { task: key, holder: "chat-8" })
     expect([taken.isError, taken.body.error.reason]).toEqual([true, "task.claimed"])
     const agenda = async (holder: string) =>
-      (await call("tasks agenda", { within: "3650d", holder })).body.item.tasks.map((one: { key: string }) => one.key)
+      (await call("tasks agenda", { within: "3650d", holder })).body.item.tasks?.map(
+        (one: { key: string }) => one.key,
+      ) ?? []
     expect(await agenda("chat-7")).toEqual([key])
     expect(await agenda("chat-8")).toEqual([])
     const anyClaim = await call("tasks agenda", { within: "3650d", holder: "chat-8", query: "claimed:any" })
@@ -2413,7 +2462,7 @@ describe("the MCP server", () => {
       limit: 1,
     })
     expect(found.isError).toBe(false)
-    expect(v.parse(ENTITIES["run.hit"], found.body.items[0]).run_id).toBe(before[0])
+    expect(v.parse(asAgentSees(ENTITIES["run.hit"]), found.body.items[0]).run_id).toBe(before[0])
     expect(JSON.stringify(found.body)).not.toContain("synthetic private payload")
     expect(backend.opened()).toBe(0)
     expect(listRuns(dir).map(({ runId }) => runId)).toEqual(before)
@@ -2480,7 +2529,7 @@ describe("the MCP server", () => {
       repair_time: "1s",
     })
     expect(repaired.isError, JSON.stringify(repaired.body)).toBe(false)
-    v.parse(ENTITIES.store_gap_repair, repaired.body.item)
+    v.parse(asAgentSees(ENTITIES.store_gap_repair), repaired.body.item)
     expect(repaired.body.item).toHaveProperty("scope", "interior")
     expect((await call("store jobs list", {})).body).toMatchObject({ items: [], page: { has_more: false } })
     expect((await call("store jobs show", { job: "missing" })).isError).toBe(true)
@@ -2523,7 +2572,7 @@ describe("the MCP server", () => {
     expect(spawnJob.mock.calls[0]?.[0]).not.toContain("--timeout")
     expect(backend.opened()).toBe(0)
     const shown = (await call("store jobs show", { job: queued.body.item.job })).body.item
-    v.parse(ENTITIES.store_job_details, shown)
+    v.parse(asAgentSees(ENTITIES.store_job_details), shown)
     expect(shown).toMatchObject({
       profile: "default",
       chat: "7",
@@ -3037,21 +3086,17 @@ describe("three tools in place of one per command", () => {
     )
     expect(every.items[0]).not.toHaveProperty("arguments")
     const fetched = every.items.find(({ command }: { command: string }) => command === "contacts sync")
-    expect(fetched).toMatchObject({ writes: false })
+    expect(fetched).not.toHaveProperty("writes")
   })
 
   // One search per command, each over every command: 7 s alone, over 15 s on a loaded CI runner (2026-11-21).
-  it("finds every command by its own name, with its arguments and its full answer", async () => {
-    const { raw } = await connect(scripted())
-    const text = async (args: Record<string, unknown>) => {
-      const result = await raw.callTool({ name: "chat_tools_search", arguments: args })
-      return JSON.parse((result.content as { text: string }[])[0]?.text ?? "null")
-    }
+  it("finds every command by its own name, with its arguments and, asked, its full answer", async () => {
+    const { client } = await connect(scripted())
 
-    const every: string[] = (await text({})).items.map(({ command }: { command: string }) => command)
+    const every = await client.commands()
     const unreachable = []
     for (const command of every) {
-      const match = (await text({ query: command })).items.find((one: { command: string }) => one.command === command)
+      const match = await client.describe(command, true)
       if (!match?.arguments || !match.output) unreachable.push(command)
     }
 
@@ -3473,7 +3518,7 @@ describe("sending over MCP", () => {
       ["star", "7", "1", true],
       ["star", "7", "1", false],
     ])
-    const pinArguments = (await client.describe("messages pin"))?.arguments.properties
+    const pinArguments = (await client.describe("messages pin"))?.arguments?.properties
     expect(pinArguments).not.toHaveProperty("notify")
     expect(JSON.stringify(pinArguments?.expire_time)).toContain("24h or 7d; 7d by default")
     expect(await client.availableCommands()).toContain("messages star")
@@ -3859,7 +3904,7 @@ describe("sending over MCP", () => {
     expect(forwards).toEqual([["7", "1", "7", { sendId: expect.any(String), threadId: "5" }]])
     const entries = new SendJournal(sendsPathFor(app, "default", env)).entries()
     expect(entries.at(-1)).toMatchObject({ kind: "forward", outcome: "sent", threadId: "5" })
-    expect(Object.keys(plainTool?.arguments.properties ?? {})).not.toContain("topic")
+    expect(Object.keys(plainTool?.arguments?.properties ?? {})).not.toContain("topic")
   })
 
   it("shows one forum topic, only where the messenger can", async () => {
@@ -4299,8 +4344,8 @@ describe("sending over MCP", () => {
 
     const rules = await call("chats rules show", { chat: "7" })
     const moderated = await call("chats moderate", { chat: "7", since_time: "2h", dry_run: true })
-    v.parse(ENTITIES.chat_rules, rules.body.item)
-    v.parse(ENTITIES.chat_moderation, moderated.body.item)
+    v.parse(asAgentSees(ENTITIES.chat_rules), rules.body.item)
+    v.parse(asAgentSees(ENTITIES.chat_moderation), moderated.body.item)
 
     expect(rules.body.item).toMatchObject({ saved: false, rules: { consent: { delete: "ask" } } })
     expect(moderated.body.item).toMatchObject({ rows: [] })
@@ -4612,7 +4657,7 @@ describe("MCP tools for a messenger whose history is kept in the store", () => {
     expect(telegram.opened()).toBe(0)
   })
 
-  it("**answer `inbox` and `review` as the commands' --json does**", async () => {
+  it("**answer `inbox` and `review` as the commands' --json does, lean as an agent reads it**", async () => {
     const root = await filledRoot()
     const telegram = scripted()
     const { call, env } = await connect(telegram, { history: "store", root })
@@ -4642,9 +4687,9 @@ describe("MCP tools for a messenger whose history is kept in the store", () => {
     }
 
     const since = 'date>"2026-09-27T00:00:00.000Z"'
-    expect(await tool("inbox")).toEqual(await command(["inbox", "--json"]))
-    expect(await tool("inbox", { query: since })).toEqual(await command(["inbox", since, "--json"]))
-    expect(await tool("review", { query: since })).toEqual(await command(["review", since, "--json"]))
+    expect(await tool("inbox")).toEqual(agentView(await command(["inbox", "--json"])))
+    expect(await tool("inbox", { query: since })).toEqual(agentView(await command(["inbox", since, "--json"])))
+    expect(await tool("review", { query: since })).toEqual(agentView(await command(["review", since, "--json"])))
     expect(telegram.opened()).toBe(0)
   })
 

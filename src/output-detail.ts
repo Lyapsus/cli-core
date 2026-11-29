@@ -41,6 +41,67 @@ const shaped = (hit: Item, detail: Detail): Item => {
   }
 }
 
+/**
+ * Flags whose absence already says `false`. A tri-state one keeps its `false`: `read`, `flagged`, `is_bot` and
+ * `outgoing` are `null` when unknown, and `muted`, `archived` and `marked_unread` absent where the messenger does not
+ * say, so their `false` is a fact.
+ */
+const ABSENT_IS_FALSE = new Set([
+  "sender_is_me",
+  "sender_is_chat",
+  "starred",
+  "anchor",
+  "bulk",
+  "new_sender",
+  "demoted",
+  "hidden",
+  "deleted",
+  "custom",
+  "primary",
+  "subject_is_owner",
+  "events_truncated",
+  "kept_because_failed",
+])
+
+/** An agent's read is answered in `agentView`; options may follow, none yet. */
+export type AgentViewOptions = Record<string, never>
+
+const isPlain = (value: unknown): value is Item =>
+  isRecord(value) && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+
+const isEmpty = (value: unknown): boolean =>
+  value === null ||
+  value === undefined ||
+  (Array.isArray(value) && value.length === 0) ||
+  (isPlain(value) && Object.keys(value).length === 0)
+
+// Only an entity record — one with a `ref`, and what it holds — loses its empty fields: an empty field of a report, a
+// check or a count, or an empty result list, is the answer itself, and an agent reads its absence as no answer.
+const leaned = (value: unknown, inRecord = false): unknown => {
+  if (Array.isArray(value)) return value.map((inner) => leaned(inner, inRecord))
+  if (!isPlain(value)) return value
+  const record = inRecord || typeof value.ref === "string"
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, inner]) => {
+      const kept = leaned(inner, record)
+      return record && (isEmpty(kept) || (kept === false && ABSENT_IS_FALSE.has(key))) ? [] : [[key, kept]]
+    }),
+  )
+}
+
+/**
+ * An answer as an agent gets it: inside an entity record of `items` or `item` (one with a `ref`), a field with no value
+ * is left out — `null`, `[]`, `{}`, and a flag's `false`. `page`, `next`, `meta` and every other field stay whole. Only
+ * for a command that answers records (`answersRecords`): a report that carries a `ref` keeps its empty lists.
+ */
+export const agentView = <T>(value: T): T => {
+  if (Array.isArray(value)) return leaned(value) as T
+  if (!isPlain(value)) return value
+  if (Array.isArray(value.items)) return { ...value, items: leaned(value.items) } as T
+  if ("item" in value) return { ...value, item: leaned(value.item) } as T
+  return value
+}
+
 /** `value` with every found message in it, at the top or in `items`, cut to `detail`; anything else unchanged. */
 export const atDetail = <T>(value: T, detail: Detail = "default"): T => {
   if (detail === "full") return value

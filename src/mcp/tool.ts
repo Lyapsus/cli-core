@@ -22,6 +22,7 @@ import type { WarmEmbedders } from "../embeddings/embed.js"
 import { ENTITIES, type EntityName } from "../entities/index.js"
 import { storeBusy, storeDamaged } from "../errors/failures.js"
 import { type AppErrors, failureContext } from "../errors/reasons.js"
+import { type AgentViewOptions, agentView } from "../output-detail.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import { startRecording } from "../runs/recording.js"
 import { newRunId } from "../runs/run.js"
@@ -33,6 +34,7 @@ import { onlineDeps, storeModeDeps } from "../services/deps.js"
 import { type Services, servicesFor } from "../services/index.js"
 import type { AccountKey, MessageStore } from "../store/store.js"
 import { type CallerSource, callerOf, currentCaller, withCaller } from "./caller.js"
+import { leansRead } from "./lean.js"
 import type { MessengerSession } from "./session.js"
 import { agentJson } from "./text.js"
 
@@ -194,6 +196,8 @@ export interface Registration {
   targets?: NonNullable<StepInput["targets"]>
   /** How a call's caller is worked out on this connection (`callerOf`); without it the environment's agent is kept. */
   callers?: CallerSource
+  /** A read of records goes out lean (`agentView`), as the server's commands do (`leansRead`). */
+  view?: AgentViewOptions
 }
 
 export type ToolTier = "read" | "draft" | "write-private" | "write-public" | "destructive" | "admin"
@@ -377,6 +381,7 @@ const callRunner = ({
   defaults,
   around,
   targets,
+  view,
 }: Registration): RunEntry => {
   const where = {
     profile: defaults.settings.profile,
@@ -387,6 +392,12 @@ const callRunner = ({
   return async (key, definition, args, ctx) => {
     const path = commandOf(key, definition).split(" ")
     const run = `mcp ${path.join(" ")}`
+    const lean = leansRead({
+      writes: definition.annotations.readOnlyHint !== true,
+      ...(definition.output ? { entity: definition.output.entity } : {}),
+    })
+      ? view
+      : undefined
     try {
       const execute = async () => {
         const syncAllowed = syncAllowedFor(key, defaults)
@@ -407,10 +418,15 @@ const callRunner = ({
           throw new CliError("permission_error", "messages.sync-first is not allowed by this profile")
         if (definition.custom) {
           const result = await definition.custom(args, { ...defaults, signal: ctx.mcpReq.signal }, ctx)
-          return answered(result, definition.outputLimit?.(args, defaults), targets)
+          return answered(result, definition.outputLimit?.(args, defaults), targets, lean)
         }
         if (definition.local)
-          return answered(await definition.local(args, defaults), definition.outputLimit?.(args, defaults), targets)
+          return answered(
+            await definition.local(args, defaults),
+            definition.outputLimit?.(args, defaults),
+            targets,
+            lean,
+          )
         const { online, stored: local, served } = definition
         const stored = local && (!definition.storedWhen || definition.storedWhen(args)) ? local : undefined
         const result = stored
@@ -462,7 +478,7 @@ const callRunner = ({
                 : await session.use(run, (adapter, release) =>
                     (online as NonNullable<typeof online>)(adapter, args, { ...defaults, release }),
                   )
-        return answered(result, definition.outputLimit?.(args, defaults), targets)
+        return answered(result, definition.outputLimit?.(args, defaults), targets, lean)
       }
       return around ? await around(key, definition, execute) : await execute()
     } catch (error) {
@@ -496,10 +512,16 @@ export class BinaryResource {
   ) {}
 }
 
+/**
+ * A command's answer as an MCP result: sealed, its next steps judged by `targets`, refused past `maxBytes`. With `view`
+ * it goes out lean (`agentView`) — for a CLI's own server, which passes it only on a read of records (a message, a
+ * chat, a hit), never on a write's receipt or a report.
+ */
 export const answered = (
   answer: object,
   maxBytes = DEFAULT_OUTPUT_BYTES,
   targets?: NonNullable<StepInput["targets"]>,
+  view?: AgentViewOptions,
 ): CallToolResult => {
   const bounded = (result: CallToolResult): CallToolResult => {
     // Measured as the CLI measures what it prints: `structuredContent` repeats the text, and counting both halved the
@@ -540,7 +562,8 @@ export const answered = (
       ],
     })
   }
-  const body = objectBody(sealed(targets ? judgedAnswer(answer, targets) : answer))
+  const judged = sealed(targets ? judgedAnswer(answer, targets) : answer)
+  const body = objectBody(view ? agentView(judged) : judged)
   return bounded({ content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body })
 }
 

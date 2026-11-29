@@ -9,7 +9,7 @@ import { registerCommands } from "./index.js"
 import { outputOf } from "./surface.js"
 import { answered } from "./tool.js"
 
-const searched = async (output?: v.GenericSchema) => {
+const searched = async (output?: v.GenericSchema, extra: { answers?: string; writes?: boolean } = {}) => {
   const server = new McpServer({ name: "chat", version: "0" })
   registerCommands(server, "chat", {
     "chats show": {
@@ -18,6 +18,7 @@ const searched = async (output?: v.GenericSchema) => {
       writes: false,
       input: v.object({}),
       ...(output ? { output } : {}),
+      ...extra,
       run: async () => answered(itemOf({ id: "2" })),
     },
   })
@@ -26,7 +27,10 @@ const searched = async (output?: v.GenericSchema) => {
   const client = new Client({ name: "fixture", version: "0" })
   await client.connect(clientSide)
   try {
-    const found = await client.callTool({ name: "chat_tools_search", arguments: { query: "chats show" } })
+    const found = await client.callTool({
+      name: "chat_tools_search",
+      arguments: { query: "chats show", schema: true },
+    })
     return (found.structuredContent as { items: { output: unknown }[] }).items[0]?.output
   } finally {
     await client.close()
@@ -34,11 +38,32 @@ const searched = async (output?: v.GenericSchema) => {
 }
 
 describe("the answer a command declares", () => {
-  it("is its entity's envelope, a list or one item, which tools_search shows", async () => {
+  it("is its entity's envelope, a list or one item, which tools_search shows when asked", async () => {
     const declared = outputOf({ entity: "chat" })
 
     expect(toJsonSchema(declared)).toEqual(toJsonSchema(answerSchema(ENTITIES.chat)))
-    expect(await searched(declared)).toEqual(toJsonSchema(answerSchema(ENTITIES.chat)))
+    const shown = JSON.stringify(await searched(declared, { answers: "chat" }))
+    const full = JSON.stringify(toJsonSchema(answerSchema(ENTITIES.chat)))
+    expect(shown.replace(/,?"required":\[[^\]]*\]/g, "")).toEqual(full.replace(/,?"required":\[[^\]]*\]/g, ""))
+  })
+
+  it("shows the record as an agent reads it, every field optional, and the envelope as it is", async () => {
+    const shown = (await searched(outputOf({ entity: "chat" }), { answers: "chat" })) as {
+      anyOf: { required?: string[]; properties: { items?: { items: object }; item?: object } }[]
+    }
+    const [list, one] = shown.anyOf
+    expect(list?.required).toContain("items")
+    expect(JSON.stringify(list?.properties.items)).not.toContain('"required"')
+    expect(JSON.stringify(one?.properties.item)).not.toContain('"required"')
+  })
+
+  it("**keeps a report's and a write's fields as they are**: only a read of records goes out lean", async () => {
+    const full = toJsonSchema(answerSchema(ENTITIES.chat))
+
+    expect(await searched(outputOf({ entity: "chat" }), { answers: "chat", writes: true })).toEqual(full)
+    expect(await searched(outputOf({ entity: "store_info" }), { answers: "store_info" })).toEqual(
+      toJsonSchema(answerSchema(ENTITIES.store_info)),
+    )
   })
 
   it("is any envelope for a command that declares none", async () => {
