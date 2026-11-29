@@ -80,7 +80,7 @@ const limitedLines = (result: Fetched | FetchedAll, status: string): string[] =>
 
 export const syncCommand = (messenger: Messenger): Command => {
   const fetching = messenger.fetching ?? FETCHING
-  return annotate(new Command("sync"), {
+  const command = annotate(new Command("sync"), {
     output: { entity: "message_sync" },
     examples: [`${messenger.app.command} personal messages sync "Book club" --last 100`],
     effects: FETCH,
@@ -141,6 +141,7 @@ export const syncCommand = (messenger: Messenger): Command => {
         catchUpTime,
         fullHistory: include,
         withMuted,
+        query,
         ...sizes
       } = this.opts<{
         fullHistory?: boolean
@@ -157,9 +158,36 @@ export const syncCommand = (messenger: Messenger): Command => {
         catchUpChunks?: number
         catchUpMessages?: number
         catchUpTime?: string
+        query?: string
       }>()
+      if (query !== undefined) {
+        if (chat !== undefined || all || background || estimate)
+          throw new CliError(
+            "validation_error",
+            "--query stores a search's finds; not with a chat, --all, --background or --dry-run",
+          )
+        const context = messengerContext(this, messenger)
+        const report = await context.withServices((services) =>
+          services.messages.syncSearch({ text: query, limit: 20 }),
+        )
+        const { calls, returned, new: added, complete, failed } = report
+        renderAnswer(
+          this,
+          context,
+          itemOf(
+            { query, calls, returned, new: added, complete, failed },
+            complete ? {} : { meta: { complete: false } },
+          ),
+        )
+        return
+      }
       if ((chat === undefined) === (all !== true))
-        throw new CliError("validation_error", "name a chat, or --all for every chat")
+        throw new CliError(
+          "validation_error",
+          messenger.serverSearch
+            ? "name a chat, --all for every chat, or --query for a search's finds"
+            : "name a chat, or --all for every chat",
+        )
       if (all && estimate) throw new CliError("validation_error", "--dry-run prices one chat; not with --all")
       if (include && chat === undefined)
         throw new CliError("validation_error", "--full-history keeps one chat: name it")
@@ -357,6 +385,13 @@ export const syncCommand = (messenger: Messenger): Command => {
         stop.release()
       }
     })
+  // Only a server search shows finds that are not stored.
+  if (messenger.serverSearch)
+    command.option(
+      "--query <query>",
+      "store what `search messages <query>` finds on the messenger's server and shows unstored; not with a chat or --all",
+    )
+  return command
 }
 
 /** At most this often a progress line, so a run of fast pages or of chats already current does not flood the window. */
