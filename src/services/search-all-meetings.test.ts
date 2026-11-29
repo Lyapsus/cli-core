@@ -408,14 +408,15 @@ describe("meetings in search all", () => {
     expect(hit).not.toHaveProperty("cueRef")
   })
 
-  it("matches a title's words from their start, as passages are matched", async () => {
+  it("matches a title's words from their start, as passages are matched, and a 3+ letter piece inside one", async () => {
     const { store, save } = await fixture()
     await save(alice, "titled", ["nothing to see"], 1000, { title: "Monday planning" })
     const titles = async (text: string) =>
       meetingHits((await searchAll(store, caller, meetingsOnly({ text }))).items).map(({ title }) => title)
     expect(await titles("plan")).toEqual(["Monday planning"])
     expect(await titles("monday")).toEqual(["Monday planning"])
-    expect(await titles("anning")).toEqual([])
+    expect(await titles("anning")).toEqual(["Monday planning"])
+    expect(await titles("an")).toEqual([])
   })
 
   it("gives a title and a passage of one meeting as two hits", async () => {
