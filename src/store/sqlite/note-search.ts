@@ -53,6 +53,8 @@ export interface NoteQuery {
   /** The store's stemmer, set when a leaf is stemmed. */
   stemmer?: Stemmer
   signal?: AbortSignal
+  /** `false`: a word no note holds stays as typed, with no nearest spellings, for `search all --quick`. */
+  respell?: boolean
 }
 
 export interface NoteHit {
@@ -637,19 +639,12 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       ? undefined
       : { hash: String(row.hash), text: text.slice(Number(row.start), Number(row.end)) }
   }
+  const notesRoot = (query: Pick<NoteQuery, "root" | "respell">) =>
+    query.respell === false ? query.root : respelledQuery(context, query.root, SOURCE_WORDS.notes)
   return {
     ...documentPicturesOver(context),
-    search: async (query) => {
-      drain()
-      return searchNotes(context, { ...query, root: await respelledQuery(context, query.root, SOURCE_WORDS.notes) })
-    },
-    matchingRefs: async (query) => {
-      drain()
-      return matchingNoteRefs(context, {
-        ...query,
-        root: await respelledQuery(context, query.root, SOURCE_WORDS.notes),
-      })
-    },
+    search: async (query) => searchNotes(context, { ...query, root: await notesRoot(query) }),
+    matchingRefs: async (query) => matchingNoteRefs(context, { ...query, root: await notesRoot(query) }),
     indexState: async () => noteIndexState(database),
     indexWritten: async ({ until = () => false } = {}) => {
       if (isQueryOnly(database)) return 0
@@ -693,7 +688,6 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       return pendingChunks(model, after, limit).flatMap((row) => chunkOf(row, textOf) ?? [])
     },
     embedded: async (model, { folderIds, withInternal, source }) => {
-      drain()
       const scope = live(folderIds, source, withInternal)
       return (
         database
@@ -705,7 +699,6 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       )
     },
     nearest: async (model, query, { limit, folderIds, withInternal, source }) => {
-      drain()
       const scope = live(folderIds, source, withInternal)
       const columns = `k.id, k.chunkable_type AS type, k.chunkable_id AS owner, k.start_offset AS start,
         k.end_offset AS end, k.content_hash AS hash, v.vector
@@ -790,7 +783,6 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       })
     },
     scoreNotes: async (model, query, refs) => {
-      drain()
       const scope = live(undefined, undefined, true)
       const owned = database.prepare(
         `SELECT k.chunkable_type AS type, k.chunkable_id AS owner, v.vector

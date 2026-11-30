@@ -6,7 +6,7 @@ import type { DealKind } from "../domain/deals.js"
 import { parseLocator } from "../domain/locator.js"
 import { type MailFields, senderIsMe } from "../domain/models.js"
 import { holdsKind, INTERNAL_NOTES, isDocumentAccountProvider } from "../domain/providers.js"
-import { runEmbedders } from "../embeddings/embed.js"
+import { runEmbedders, type WarmEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
 import { chosenTextModel } from "../embeddings/models.js"
 import { formatMeetingReference } from "../meetings/index.js"
@@ -17,6 +17,8 @@ import { plainQuery } from "../search/lucene/plain.js"
 import { MESSAGE_PARSING } from "../search/lucene/types.js"
 import { questionPeriod } from "../search/question-period.js"
 import { planQuestion, questionLookup, questionText } from "../search/question-plan.js"
+import { START_LETTERS } from "../search/stem.js"
+import type { NotIndexed } from "../store/search-index.js"
 import type {
   AccountKey,
   BusinessKind,
@@ -44,12 +46,26 @@ import {
   PERIOD_DEPTH,
   titleWords,
 } from "./search-all-rank.js"
+import { isRecordLane, RECORD_LANES, type RecordLane, searchRecordLane } from "./search-all-records.js"
 import { trackerLane } from "./search-all-tracker.js"
 import { HARDER_CANDIDATES, type HarderOptions, type HarderResult, reorderHarder } from "./search-harder.js"
 import { listContextOf } from "./search-kind.js"
 import type { Backend, ServerOptions, ServerSearched } from "./server-search.js"
 
 export { titleWords } from "./search-all-rank.js"
+
+/** How many of the newest messages, and of the newest mails, a 1–2 letter quick search reads. */
+export const QUICK_NEWEST_ROWS = 2_000
+const QUICK_WORDS_ONLY = "--quick searches words only"
+const RECORD_WORDS_ONLY =
+  "people, tags, projects, organizations, memories and posts are found by the words of their names and text only"
+// Every meaning lane asks its model through this, and steps aside to words, as for a model not downloaded.
+const WORDS_ONLY: Pick<WarmEmbedders, "get" | "close"> = {
+  get: async () => {
+    throw new CliError("not_found", QUICK_WORDS_ONLY, { reason: "search.quick" })
+  },
+  close: async () => {},
+}
 
 export const RESOURCES_SEARCHED = [
   "messages",
@@ -60,6 +76,7 @@ export const RESOURCES_SEARCHED = [
   "business",
   "meetings",
   "tracker",
+  ...RECORD_LANES,
 ] as const
 export type SearchedResource = (typeof RESOURCES_SEARCHED)[number]
 
@@ -78,6 +95,13 @@ export interface SearchAllRecordItem {
     | "crm_file"
     | TrackerHitKind
     | BusinessKind
+    | "person"
+    | "tag"
+    | "topic"
+    | "own_project"
+    | "organization"
+    | "memory"
+    | "post"
   /**
    * `msg:…` for a message or a mail, `note:…`, `event:…`, `deal:…`, `lead:…`, `crmfile:<file id>` for a downloaded CRM
    * file, `tracker:<provider>/<account>/<kind>/<id>` for an issue, a project or a comment, or a business ref: `invoice:…`.
@@ -89,7 +113,8 @@ export interface SearchAllRecordItem {
   /** The chat, the mail thread's subject, the note's or the event's title. */
   url?: string
   title: string | null
-  timestamp: string
+  /** Null for a tag, a topic or a project, which have no date of their own, and a person never in touch. */
+  timestamp: string | null
   /** An excerpt around the match: a note's matching line, about 240 characters of a message or mail. */
   text: string
   /** Who wrote it; `ref` is the `person:` reference where the store has one. A note has none. */
@@ -173,6 +198,11 @@ export interface SearchAllFound {
   meetings?: MeetingAccountCoverage[]
   /** What `harder` did, when it was asked: reordered, or kept the plain order and why. */
   harder?: HarderResult
+  /**
+   * Rows synced since the store's last index upkeep, which this search could not find by their words yet, by kind; a
+   * search never builds an index. `command` builds them; `serve` and `commands --serve` do it when idle.
+   */
+  notIndexed?: { rows: number; by: NotIndexed; command: string }
 }
 
 export interface SearchAllRequest {
@@ -182,6 +212,12 @@ export interface SearchAllRequest {
   offset?: number
   only?: readonly SearchedResource[]
   exact?: boolean
+  /**
+   * For typing as you go (`--quick`, WireCat Desktop's quick search): the words and the words they begin, title pieces
+   * from 3 letters, no meaning, reranker, question reading or typo and garbled-speech lookups. A 1–2 letter query reads
+   * only the newest rows of each kind. With `exact`, the words as written only.
+   */
+  quick?: boolean
   timezone?: string
   /** The clock a question's "last week" or "in March" is read on; absent, the time of the call. */
   now?: number
@@ -299,7 +335,9 @@ const sourceScope = async (
   const holdsDocuments = (one: AccountKey) => asked.includes("notes") && holdsKind(one.provider, "documents")
   const { skipped } = fitting(
     entries,
-    asked.filter((one): one is Exclude<SearchedResource, "business"> => one !== "business"),
+    asked.filter(
+      (one): one is Exclude<SearchedResource, "business" | RecordLane> => one !== "business" && !isRecordLane(one),
+    ),
     "search all",
     (kind) => `--only leaves ${kind} out`,
     (one) => holdsBusiness(one) || holdsDocuments(one),
@@ -307,7 +345,7 @@ const sourceScope = async (
   const holds = (resource: SearchedResource, one: ListedAccount) =>
     resource === "business"
       ? holdsBusiness(one)
-      : listedHolds(one, resource) || (resource === "notes" && holdsDocuments(one))
+      : !isRecordLane(resource) && (listedHolds(one, resource) || (resource === "notes" && holdsDocuments(one)))
   // A documents account named by its own key (`linear:user-1`, whose tracker copy is listed so) is read by the notes
   // lane as the `notes:<id>` it is also listed as, so naming it both ways reads it once.
   const asNotes = (one: AccountKey): AccountKey => {
@@ -369,7 +407,11 @@ export const searchAll = async (
   meaning?: MeaningLane,
 ): Promise<SearchAllFound> => {
   if (!asked.text.trim()) throw new CliError("validation_error", "say what to find")
+  if (asked.quick && asked.harder)
+    throw new CliError("validation_error", "--quick finds words only; --harder sends the hits to a model, so not both")
   const request = { ...asked, text: plainQuery(asked.text) }
+  // A 1–2 letter word starts a fifth of all words: typing it reads the newest rows of each kind, not every one.
+  const newestOnly = request.quick === true && [...request.text.trim()].length < START_LETTERS
   const offset = request.offset ?? 0
   if (!Number.isInteger(offset) || offset < 0 || offset > MAX_SEARCH_OFFSET)
     throw new CliError("validation_error", `offset takes a whole number from 0 to ${MAX_SEARCH_OFFSET}`)
@@ -396,7 +438,7 @@ export const searchAll = async (
   const by: { messages?: SearchAllFound["messages"]; mail?: SearchAllFound["mail"] } = {}
   let server: ServerSearched | undefined
   // Every word of a sentence is rarely in one record: a question finds what holds some of them, as `--discover` does.
-  const discover = !request.exact && questionLookup(request.text) !== undefined
+  const discover = !request.exact && !request.quick && questionLookup(request.text) !== undefined
   /** Each hit found by meaning, by its cosine: one model for every source, so these compare across them. */
   const cosines = new Map<string, number>()
   let coverage: SearchCoverage | undefined
@@ -421,6 +463,8 @@ export const searchAll = async (
         : {}),
       limit: depth,
       ...(request.exact ? { exact: true } : {}),
+      ...(request.quick ? { quick: true } : {}),
+      ...(newestOnly ? { newest: true, newestRows: QUICK_NEWEST_ROWS } : {}),
       ...(discovers ? { discover: true } : {}),
       ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
@@ -459,7 +503,8 @@ export const searchAll = async (
     }
     const byWords = found.items.map((hit) => itemOf(hit, ["words"]))
     // Server hits are only those the server returned; the local vectors would add others.
-    if (!meaning || request.exact || (kind === "messages" && request.backend === "server")) return byWords
+    if (!meaning || request.exact || request.quick || (kind === "messages" && request.backend === "server"))
+      return byWords
     const filters = filtersBeside(request.text)
     const lane =
       filters === undefined
@@ -493,8 +538,13 @@ export const searchAll = async (
     return [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item)
   }
 
+  // Under --quick every lane is by words, whatever its own model would have said.
+  const quickly = (found: "words" | "words and meaning", skipped: string | undefined) => {
+    const meaningSkipped = request.quick ? QUICK_WORDS_ONLY : skipped
+    return { by: found, ...(meaningSkipped === undefined ? {} : { meaningSkipped }) }
+  }
   // Messages, notes and events all look up by meaning with the same model: loading it costs most of a second.
-  const embedders = runEmbedders()
+  const embedders = request.quick ? WORDS_ONLY : runEmbedders()
   try {
     for (const resource of only) {
       try {
@@ -506,15 +556,13 @@ export const searchAll = async (
             embedders,
             ...(chosen === undefined ? {} : notesScopeOf(chosen, await store.accounts.storedAccounts())),
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(discover ? { discover: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.env === undefined ? {} : { env: request.env }),
           })
           hasMore ||= found.hasMore
-          notes = {
-            by: found.by,
-            ...(found.meaning_skipped === undefined ? {} : { meaningSkipped: found.meaning_skipped }),
-          }
+          notes = quickly(found.by, found.meaning_skipped)
           for (const hit of found.items) if (hit.meaning_score !== undefined) cosines.set(hit.ref, hit.meaning_score)
           lists.push(
             found.items.map((hit) => ({
@@ -549,15 +597,13 @@ export const searchAll = async (
             ...(command === undefined ? {} : { command }),
             ...(request.env === undefined ? {} : { env: request.env }),
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(discover ? { discover: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           })
           hasMore ||= found.hasMore
-          events = {
-            by: found.by,
-            ...(found.meaning_skipped === undefined ? {} : { meaningSkipped: found.meaning_skipped }),
-          }
+          events = quickly(found.by, found.meaning_skipped)
           for (const hit of found.items) if (hit.meaning_score !== undefined) cosines.set(hit.ref, hit.meaning_score)
           lists.push(
             found.items.map((hit) => ({
@@ -608,6 +654,7 @@ export const searchAll = async (
           let meaningSkipped: string | undefined
           if (request.crmActivities === false) meaningSkipped = "the profile may not read activities"
           else if (request.exact) meaningSkipped = "--exact searches words as written"
+          else if (request.quick) meaningSkipped = QUICK_WORDS_ONLY
           else if (plain === undefined) meaningSkipped = "the query names a title, which meaning cannot follow"
           else
             try {
@@ -627,7 +674,11 @@ export const searchAll = async (
           crm = {
             by: near === undefined ? "words" : "words and meaning",
             ...(meaningSkipped === undefined ? {} : { meaningSkipped }),
-            ...(near === undefined && plain !== undefined && !request.exact && request.crmActivities !== false
+            ...(near === undefined &&
+            plain !== undefined &&
+            !request.exact &&
+            !request.quick &&
+            request.crmActivities !== false
               ? { needsVectors: true as const }
               : {}),
           }
@@ -657,6 +708,7 @@ export const searchAll = async (
               anyWord: anyWord || discover,
               without,
               ...(request.exact ? { exact: true } : {}),
+              ...(request.quick ? { respell: false } : {}),
               ...(chosen === undefined ? {} : { accounts: chosen }),
               viewers,
               limit: Math.min(depth, 500),
@@ -690,11 +742,12 @@ export const searchAll = async (
             cosines,
             embedders,
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(command === undefined ? {} : { command }),
             ...(request.env === undefined ? {} : { env: request.env }),
           })
           hasMore ||= found.hasMore
-          tracker = found.tracker
+          tracker = found.tracker && quickly(found.tracker.by, found.tracker.meaningSkipped)
           lists.push(found.hits)
           for (const { provider, account } of read) accounts.push({ resource, provider, account })
         } else if (resource === "business") {
@@ -709,6 +762,16 @@ export const searchAll = async (
           hasMore ||= found.hasMore
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
+        } else if (isRecordLane(resource)) {
+          const found = await searchRecordLane(store, resource, {
+            text: request.text,
+            words: contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
+            window: depth,
+            ...(request.quick ? { quick: true } : {}),
+          })
+          hasMore ||= found.hasMore
+          lists.push(found.items)
+          for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {
           const found = await meetingLane(store, account, {
             // A question finds passages that hold some of its words, as every other source does.
@@ -719,6 +782,7 @@ export const searchAll = async (
             ...(request.meetingScopes === undefined ? {} : { scopes: request.meetingScopes }),
             ...(request.meetingsAsked ? { asked: true } : {}),
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           })
@@ -740,6 +804,17 @@ export const searchAll = async (
     await embedders.close()
   }
 
+  // Meetings say their own: each account's coverage names the meetings not indexed yet.
+  const waiting = Object.entries(await store.searchIndex.notIndexed()).filter(
+    ([kind]) => kind !== "meetings" && searched.includes(kind as SearchedResource),
+  )
+  const notIndexed = waiting.length
+    ? {
+        rows: waiting.reduce((sum, [, n]) => sum + (n ?? 0), 0),
+        by: Object.fromEntries(waiting) as NotIndexed,
+        command: [command, "store migrate"].filter(Boolean).join(" "),
+      }
+    : undefined
   let ordered = insidePeriodFirst(
     oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines),
     period,
@@ -762,7 +837,7 @@ export const searchAll = async (
   const more = ordered.slice(window).some(matched) || (hasMore && ordered.slice(offset, window).every(matched))
   const { backend: _backend, server: _server, harder: _harder, ...local } = asked
   const unmatched = []
-  if (!ordered.length && !offset && !discover)
+  if (!ordered.length && !offset && !discover && !request.quick)
     for (const word of strictWords(request.text)) {
       const alone = await searchAll(store, account, { ...local, text: word, limit: 1, only: searched })
       if (!alone.items.length) unmatched.push(word)
@@ -786,6 +861,7 @@ export const searchAll = async (
     ...(unmatched.length ? { unmatched } : {}),
     ...(meetings === undefined ? {} : { meetings }),
     ...(harder === undefined ? {} : { harder }),
+    ...(notIndexed === undefined ? {} : { notIndexed }),
   }
 }
 

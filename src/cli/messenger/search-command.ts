@@ -45,7 +45,7 @@ export const searchAllOnlyOf = (value: string, allowed: readonly string[] = SOUR
 export const searchAllLine = (item: SearchAllItem): string =>
   item.kind === "meeting"
     ? `meeting · ${item.provider} · ${singleLine(item.title ?? "")}  ${item.ref}\n  ${item.timestamp ?? "time unknown"}  ${singleLine(item.text).slice(0, 200)}\n`
-    : `${item.kind} · ${item.provider} · ${singleLine(item.title ?? "")}${item.source === "server" ? NOT_STORED : ""}  ${item.ref}${item.url ? `\n  ${singleLine(item.url)}` : ""}\n  ${item.timestamp}${item.from?.name ? `  ${singleLine(item.from.name)}` : ""}  ${singleLine(item.text)}\n`
+    : `${item.kind} · ${item.provider} · ${singleLine(item.title ?? "")}${item.source === "server" ? NOT_STORED : ""}  ${item.ref}${item.url ? `\n  ${singleLine(item.url)}` : ""}\n  ${item.timestamp ?? "no date"}${item.from?.name ? `  ${singleLine(item.from.name)}` : ""}  ${singleLine(item.text)}\n`
 
 /**
  * `search all`'s scope, paging and matching options, the same in every CLI that mounts it (WC-ACCT-8): a messenger's
@@ -65,6 +65,7 @@ export const searchAllOptions = (command: Command, allowed: readonly string[] = 
     .option("--limit <n>", "how many", positiveCount("--limit"))
     .option("--page <n>", "which page, starting at 1", positiveCount("--page"))
     .option("--exact", "bare words and quotes match their exact form only, as exact:word does")
+    .option("--quick", "words and word starts only, for typing as you go: no meaning, no typo fixes, nothing written")
     .option("--timezone <zone>", "the IANA timezone for calendar date boundaries")
 
 const allCommand = (messenger: Messenger): Command => {
@@ -96,6 +97,7 @@ const allCommand = (messenger: Messenger): Command => {
         limit: typed,
         page,
         exact,
+        quick,
         timezone,
       } = this.opts<{
         only?: SourceSearched[]
@@ -103,23 +105,27 @@ const allCommand = (messenger: Messenger): Command => {
         limit?: number
         page?: number
         exact?: boolean
+        quick?: boolean
         timezone?: string
       }>()
       const limit = typed ?? context.settings.limit
       const offset = offsetOf(page, limit)
-      const found = await context.withServices<SearchAllFound>((services) =>
-        services.messages.searchAll({
-          text: words.join(" "),
-          limit,
-          ...(offset === undefined ? {} : { offset }),
-          ...(exact ? { exact: true } : {}),
-          ...(timezone === undefined ? {} : { timezone }),
-          ...backendRequest(this),
-          env: context.env,
-          only: only ?? SOURCE_SEARCHED,
-          ...(only?.includes("meetings") ? { meetingsAsked: true } : {}),
-          ...(source === undefined ? {} : { source }),
-        }),
+      const found = await context.withServices<SearchAllFound>(
+        (services) =>
+          services.messages.searchAll({
+            text: words.join(" "),
+            limit,
+            ...(offset === undefined ? {} : { offset }),
+            ...(exact ? { exact: true } : {}),
+            ...(quick ? { quick: true } : {}),
+            ...(timezone === undefined ? {} : { timezone }),
+            ...backendRequest(this),
+            env: context.env,
+            only: only ?? SOURCE_SEARCHED,
+            ...(only?.includes("meetings") ? { meetingsAsked: true } : {}),
+            ...(source === undefined ? {} : { source }),
+          }),
+        { readOnly: true },
       )
       noteServer(context, found.server)
       if (context.format === "pretty")
@@ -137,13 +143,16 @@ const allCommand = (messenger: Messenger): Command => {
         ...(only === undefined ? {} : { only: only.join(",") }),
         ...(source === undefined ? {} : { source }),
         ...(exact ? { exact: true } : {}),
+        ...(quick ? { quick: true } : {}),
         ...(timezone === undefined ? {} : { timezone }),
       }
-      const skips = await context.withStore((store) => historySkipsOf(store, found.accounts)).catch(() => [])
+      const skips = await context
+        .withStore((store) => historySkipsOf(store, found.accounts), { readOnly: true })
+        .catch(() => [])
       renderAnswer(
         this,
         context,
-        allAnswer("search all", found, { limit, page: page ?? 1, again }, false, skips),
+        allAnswer("search all", found, { limit, page: page ?? 1, again }, quick === true, skips),
         () => {
           if (found.items.length === 0)
             context.renderer.note(

@@ -13,6 +13,7 @@ import { DEAL_KINDS } from "../../domain/deals.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { meaningLane } from "../../services/messages-meaning.js"
 import { crmAccounts, type SearchedResource, searchAll } from "../../services/search-all.js"
+import type { RecordLane } from "../../services/search-all-records.js"
 import type { CopyViewer } from "../../store/store.js"
 import { crmViewerOf } from "../viewer.js"
 import type { CrmRun, CrmWithin } from "./index.js"
@@ -65,11 +66,12 @@ export const addCrmSearchAll = (
   example(all, "search all Example LLC", "search all website --only crm --json")
   all.action(async (words: string[], _opts: unknown, leaf: Command) => {
     const opts = leaf.opts<{
-      only?: Exclude<SearchedResource, "business">[]
+      only?: Exclude<SearchedResource, "business" | RecordLane>[]
       source?: string
       limit?: number
       page?: number
       exact?: boolean
+      quick?: boolean
       timezone?: string
     }>()
     await within(leaf, async (run: CrmRun) => {
@@ -122,6 +124,7 @@ export const addCrmSearchAll = (
           limit,
           ...(offset === undefined ? {} : { offset }),
           ...(opts.exact ? { exact: true } : {}),
+          ...(opts.quick ? { quick: true } : {}),
           ...(opts.timezone === undefined ? {} : { timezone: opts.timezone }),
           env,
           only,
@@ -158,12 +161,13 @@ export const addCrmSearchAll = (
         ...(opts.only === undefined ? {} : { only: opts.only.join(",") }),
         ...(opts.source === undefined ? {} : { source: opts.source }),
         ...(opts.exact ? { exact: true } : {}),
+        ...(opts.quick ? { quick: true } : {}),
       }
       const body = allAnswer(
         "search all",
         found,
         { limit, page: opts.page ?? 1, again },
-        opts.exact === true,
+        opts.exact === true || opts.quick === true,
         skips,
         denied,
       )
