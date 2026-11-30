@@ -56,6 +56,8 @@ const NAMES = {
   "messages:chat_id,reply_to_external_id": "messages_by_reply",
   "messages:account_id,external_id": "messages_by_account",
   "messages:id": "messages_to_normalize",
+  "messages:id,account_id,chat_id,sender_identity_id,deleted_at,sent_at": "messages_by_id_scope",
+  "emails:id,account_id,email_thread_id,from_identity_id,deleted_at": "emails_by_id_scope",
   "identity_revisions:identity_id,created_at": "identity_revisions_by_identity",
   "member_stays:chat_id,identity_id": "member_stays_open",
   "message_links:message_id,ifnull(parent_id, 0),source,kind,ifnull(build, 0)": "message_links_unique",
@@ -92,6 +94,7 @@ const NAMES = {
   "meetings:id WHERE join_url IS NOT NULL AND join_key IS NULL": "meetings_join_key_to_fill",
   "account_identities:identity_id WHERE address_book = 1": "account_identities_in_address_book",
   "emails:coalesce(json_extract(headers, '$.\"list-id\"'), json_extract(metadata, '$.listId'))": "emails_by_list_id",
+  "emails:coalesce(sent_at, received_at)": "emails_by_sent_or_received",
 }
 
 const parseKey = (k) => {
