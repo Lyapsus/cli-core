@@ -551,6 +551,9 @@ export const allAnswer = (
   const messages = messageMeaningGap(found.messages?.meaningSkipped, "found_by")
   const archive = periodGaps(found)
   const waiting = notIndexedGap(found.notIndexed)
+  const pendingMeetings = (Array.isArray(found.meetings) ? found.meetings : []).filter(
+    ({ indexing }) => indexing === "pending",
+  )
   return listOf(command, {
     items: found.items.map(allHitItem),
     limit,
@@ -567,15 +570,15 @@ export const allAnswer = (
       ...archive.next,
       ...limited.next,
       ...waiting.next,
+      ...(pendingMeetings.length && !waiting.next.length ? [nextStep("store.migrate", {})] : []),
     ],
     missing: [
       ...waiting.missing,
-      ...(Array.isArray(found.meetings) ? found.meetings : [])
-        .filter(({ indexing }) => indexing === "pending")
-        .map(({ provider, account }) => ({
-          field: "items",
-          why: `${provider}:${account}: meetings saved since its search index was last built are not found yet`,
-        })),
+      ...pendingMeetings.map(({ provider, account }) => ({
+        field: "items",
+        why: `${provider}:${account}: meetings saved since its search index was last built are not found yet`,
+        step: "store.migrate",
+      })),
       ...notes.missing,
       ...messages.missing,
       ...archive.missing,
