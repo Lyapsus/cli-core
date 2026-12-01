@@ -36,4 +36,9 @@ export const linkKind = (kind: LinkKind): string => `'${kind}'`
 
 /** The `role` of the `related-to` link from a phone call's event to the person on the other end. */
 export const COUNTERPART_ROLE = "counterpart"
+
+/** The roles of an imported event's `related-to` links to its people: a call's other end, a meeting's people. */
+export const EVENT_PERSON_ROLES = [COUNTERPART_ROLE, "attendee", "organizer"] as const
+
+export const EVENT_PERSON_ROLES_SQL = EVENT_PERSON_ROLES.map((role) => `'${role}'`).join(", ")
 export { REPORTER_SQL } from "./link-source.js"
