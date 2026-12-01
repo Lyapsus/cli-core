@@ -103,3 +103,31 @@ describe("reading a sheet", () => {
     expect(csvRows('a,"b, ""c""\nd"\n', ",")).toEqual([{ cells: ["a", 'b, "c"\nd'], line: 1 }])
   })
 })
+
+it("splits a person's e-mails and phones on |, and keeps one as it was", () => {
+  const { envelope } = envelopeOfCsv(
+    "external_id,email,phone\nP-1,a@acme-test.org | b@acme-test.org,+34 600 000 001\n",
+    { type: "person", source },
+  )
+  expect(envelope.records[0]?.fields).toEqual({
+    email: ["a@acme-test.org", "b@acme-test.org"],
+    phone: "+34 600 000 001",
+  })
+  expect(envelopeErrors(envelope, source.account)).toEqual([])
+})
+
+it("splits every role that takes many on |, into one relation each", () => {
+  for (const type of TABLE_RECORD_TYPES)
+    for (const column of recordColumns(type).filter((one) => one.kind === "role" && one.many)) {
+      const [target = ""] = column.targets ?? []
+      const value = (id: string) => ((column.targets?.length ?? 0) > 1 ? `${target}:${id}` : id)
+      const { envelope } = envelopeOfCsv(`external_id,${column.name}\nR-1,${value("A")}|${value("B")}\n`, {
+        type,
+        source,
+      })
+      expect(envelope.records[0]?.relations, `${type}.${column.name}`).toEqual([
+        { role: column.name, type: target, external_id: "A" },
+        { role: column.name, type: target, external_id: "B" },
+      ])
+    }
+})
