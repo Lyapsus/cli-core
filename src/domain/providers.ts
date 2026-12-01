@@ -36,6 +36,9 @@ const MESSENGER_OPENS = { chat: "messages list", message: "messages show", conta
 /** What a CRM CLI's entry gives as `opens`: the read commands `addCrmCommands` mounts. @experimental */
 export const CRM_OPENS = { deal: "deals show", lead: "leads show", pipeline: "pipelines show" } as const
 
+/** A tracker's issue, or a comment's issue; a project's ref is refused as another kind. */
+const TRACKER_OPENS = { tracker: "issues show" } as const
+
 /** The seed: what cli-core knows before any CLI has written its entry into the store. @experimental */
 export const PROVIDERS: readonly ProviderEntry[] = [
   { name: "telegram", kind: "messages", aliases: ["tg"], command: "tg", opens: MESSENGER_OPENS },
@@ -61,6 +64,18 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     kinds: ["tracker", "documents"],
     aliases: [],
     command: "linear",
+    opens: TRACKER_OPENS,
+    globalItemIds: true,
+  },
+  // Seeded as linear is: gthb's issues are the tracker's, its READMEs documents (one folder per repository). GitHub's
+  // node ids name one object across every account, so two sign-ins' copies of an issue are one item.
+  {
+    name: "github",
+    kind: "tracker",
+    kinds: ["tracker", "documents"],
+    aliases: ["gthb"],
+    command: "gthb",
+    opens: TRACKER_OPENS,
     globalItemIds: true,
   },
   // Its meetings come from the notes Telemost mails (`keeper@telemost.yandex.ru`), read by a mail rule.
@@ -84,6 +99,7 @@ const LABELS: Readonly<Record<string, string>> = {
   email: "mail",
   telemost: "Telemost",
   linear: "Linear",
+  github: "GitHub",
 }
 
 /** How a text names a provider to a person: `MAX`, not `max`. */
