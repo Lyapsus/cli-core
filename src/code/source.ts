@@ -65,7 +65,10 @@ export interface CodeSource {
   /** The registry name: `github`. */
   readonly provider: string
   readonly traits: CodeSourceTraits
-  /** The repositories the account reads now; `{ repository: null }` alone for `repositories`. */
+  /**
+   * The repositories the account reads now; `{ repository: null }` alone for `repositories`. Called outside the run's
+   * budget, so it answers from what the CLI keeps (the repositories the owner added), with no request.
+   */
   scopes(stream: CodeStream, context?: CodeCallContext): Promise<CodeScope[]>
   /**
    * What changed since `cursor`, a page at a time, as `TrackerSource.changes`: every stream but `revisions`. A source
@@ -102,7 +105,10 @@ export interface CodeSource {
   ): Promise<CodeListPage<CodePartRecords[P]>>
   /** Every id the stream holds in the scope, a page at a time: how deletions are found. */
   ids(stream: CodeStream, scope: CodeScope, page?: string, context?: CodeCallContext): Promise<CodeIdPage>
-  /** One row by id, to confirm a deletion the id pass suspects. */
+  /**
+   * One row by id, to confirm a deletion the id pass suspects. `false` only when the repository reads and the row is
+   * gone; a repository the sign-in cannot read throws or calls `gap`, since `false` marks the row deleted.
+   */
   exists?(stream: CodeStream, scope: CodeScope, id: string, context?: CodeCallContext): Promise<boolean>
   /** The sign-in's own user id. */
   self?(context?: CodeCallContext): Promise<string>
