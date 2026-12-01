@@ -181,8 +181,11 @@ export interface NotesStore extends NoteSearch, ImportedDocuments, AddedSources,
    * and `unsynced` keep the last text as a version and blank it; `unavailable` keeps the text on the document.
    */
   deleteFileNotes(folderId: string, paths: string[], reason?: DocumentRemoval): Promise<number>
-  /** A note about the things named, the first of them its subject; about nothing, a note to self. */
-  addNote(input: { text: string; title?: string; about?: string[] }): Promise<Note>
+  /**
+   * A note about the things named, the first of them its subject; about nothing, a note to self. With `role`, each
+   * thing named, the subject too, also gets an `about` link of that role (`profile`: the note that tells who it is).
+   */
+  addNote(input: { text: string; title?: string; about?: string[]; role?: string }): Promise<Note>
   /** By reference (`note:12`, `document:5`); a bare id is a note's. */
   note(reference: string): Promise<Note>
   resolveNote(reference: string): Promise<Note | undefined>
@@ -376,7 +379,18 @@ export const insertLink = (context: StoreContext, input: LinkInput): Link => {
           (relationship ? " AND account_id IS NULL AND (? IS NULL OR ifnull(role, '') = ?)" : ""),
       )
       .get(from.type, from.id, to.type, to.id, kind, input.anchor ?? null, ...(relationship ? [role, role] : []))
-    if (existing) return linkOf(database, existing)
+    // An `about` link is not keyed by role, so the owner's role (`profile`) lands on the plain one already there.
+    const retitled =
+      existing &&
+      kind === "about" &&
+      input.role !== undefined &&
+      input.confirmed !== false &&
+      existing.role !== textOf(input.role, "a role", 200)
+    if (retitled)
+      database
+        .prepare("UPDATE links SET role = ?, updated_at = ? WHERE id = ?")
+        .run(textOf(input.role as string, "a role", 200), now(), Number(existing.id))
+    if (existing) return linkOf(database, retitled ? { ...existing, role: input.role?.trim() } : existing)
   }
   const at = now()
   const provenance = input.provenance === undefined ? undefined : textOf(input.provenance, "provenance", 2000)
@@ -794,7 +808,7 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
         }
         return deleted
       }),
-    addNote: async ({ text, title, about = [] }) =>
+    addNote: async ({ text, title, about = [], role }) =>
       write(database, () => {
         const at = now()
         const owner = ownerPerson(database)
@@ -816,8 +830,12 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
             at,
           )
         const id = Number(row?.id)
-        for (const reference of about.slice(1))
-          insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner" })
+        if (role !== undefined)
+          for (const reference of about)
+            insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner", role })
+        else
+          for (const reference of about.slice(1))
+            insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner" })
         return noteOf(noteRow(String(id)), database)
       }),
     note: async (reference) => anyNote(reference),
