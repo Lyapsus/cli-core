@@ -26,6 +26,40 @@ shape of this file.
   `transcribeUrlAllowed`. `TRANSCRIBE_SETTINGS` lists it, so an owner-only guard built from that list covers it.
 - **`agentOf(env)` and its `RunAgent` are exported**: the agent whose terminal runs the tool (Claude Code, Codex and
   others), for a CLI's own owner-only guards.
+- **`session start` offers the guide for AI agents.** When no copy of the CLI's skill is installed, it asks the person at
+  the terminal and installs it on a yes. With nobody at a terminal it installs nothing and names `skill install` as the
+  next step. This is for the CLIs that sign in with a token.
+- **`doctor` reports the guide for agents.** `skill.targets` gives each installed copy's version and state, and a missing
+  or old one is a line on stderr with the command that fixes it.
+- **`commands info <path> --brief` gives one line per argument and flag**, in place of the whole contract; with `--json`
+  the same lines are in `lines`.
+- **One transcription setting for every WireCat tool: `models speech show | set | unset`** (wcat). `set local` keeps
+  recordings on this computer; `set openai [--model <model>] [--base-url <url>]` sends them to OpenAI or a service that
+  works like it. It is kept in the `speech` section of the shared config, beside the AI model. `transcriptionEngine`
+  uses it for each of `transcribe_engine`, `transcribe_model` and `transcribe_url` a profile leaves unset; a profile's
+  own value still wins. The key is stored apart with `models ai keys set <address>`. Only the owner runs `set` and
+  `unset` (`ai.owner-only`); Desktop passes `--from-app`. A broken section is refused with
+  `ai.setting-invalid`, naming `wcat models speech unset`.
+- **A transcription failure names the level of the value at fault**, shared or the profile's, and its fix works at
+  that level: `wcat models speech set local` when the shared setting chose the service. `TranscriptionEngine.chosenIn`
+  is `profile`, `shared` or `default`.
+- **`models local-only show` lists transcription**, with the address the shared setting sends recordings to.
+
+A call or meeting CLI follows the shared setting once it is on this version. Until the owner sets it, that is the
+local model, as before.
+- **Tracker CLIs: more to find by.** `issues list` takes `due:` (a day, a range or `none`), `type:open` and
+  `milestone:`. A project,
+  milestone or person is also found by a handle or a part of the name only one row has. `projects list node` finds by a
+  word, and `issues comments list ENG-12` lists one issue's comments.
+- **Tracker CLIs: more to write.** `issues create` and `update` take `--due` and `--milestone`, `update` takes
+  `--add-label` and `--remove-label`, and `milestones create` makes a milestone, where the tracker has them.
+- **Tracker reads say how old the copy is**: `meta.as_of` and `meta.stale`, with a line on stderr after 15 minutes.
+
+### Changed — may break callers
+
+- **A tracker write's `--dry-run` finds what it names.** A wrong id or name is now an error there, where it used to
+  pass. `plan` shows each field before and after, and `refused_by` names a permission that would refuse the write.
+- **`TRACKER_KINDS` has `milestone`** and `TRACKER_WRITES` too: a record keyed by every kind needs the new one.
 
 ### Fixed
 
@@ -40,6 +74,13 @@ shape of this file.
   no record type of its own to 1 MiB of JSON, but a document's text takes at most 1,000,000 characters, so a plain
   ASCII table between the two (a long login history) was refused whole instead of kept up to that length. It is now
   cut at the last line under both limits, and the import still says the rest is not searchable.
+- **A raw `api` write can keep the tracker's rules**, for a CLI that passes `references`. It takes names for ids, checks `issues.assign-others` as
+  `issues update` does, and its answer reaches the copy, so the next read shows it.
+- **An issue row always has `assignee_name`**, `null` when nobody has it, and now `identifier`, `team_key`,
+  `project_name` and `milestone_name` too. A comment has `author_name`.
+- **`users`, `teams`, `states` and `labels list` show up to 500 rows** instead of 50, and a cut list says so on stderr.
+- **A new field reaches the rows already copied**: a tracker's next `sync` lists a kind once more when the CLI reads more
+  of it than before. The first sync after this release is therefore a long one, and may need a second run.
 
 ## 3.11.1 — 03.12.2026
 
