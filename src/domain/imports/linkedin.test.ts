@@ -227,6 +227,24 @@ describe("envelopeOfLinkedin, edge cases", () => {
     ])
   })
 
+  it("cuts a plain ASCII table to the characters a document's text takes, at a line", () => {
+    // Long lines, so the JSON's bytes stay under the byte limit while the characters pass the store's.
+    const row = `2026-11-20 09:00:00 UTC,203.0.113.7,${"x".repeat(950)} Mozilla/5.0\n`
+    const text = `Login Date,IP Address,User Agent\n${row.repeat(Math.ceil(1_030_000 / row.length))}`
+    const { envelope, issues } = envelopeOfLinkedin(
+      [
+        { name: "Connections.csv", text: `${CONNECTIONS}\n` },
+        { name: "login.csv", text },
+      ],
+      SOURCE,
+    )
+    const [document] = envelope.records
+    const kept = String(document?.fields?.text)
+    expect(kept.length).toBeLessThanOrEqual(1_000_000)
+    expect(kept.endsWith("Mozilla/5.0")).toBe(true)
+    expect(issues).toEqual([{ file: "login.csv", message: "larger than a document takes: the rest is not searchable" }])
+  })
+
   it("reports a zip that cannot be read instead of throwing", () => {
     const broken = [{ name: "export.zip", bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]) }]
     expect(detectExport(broken)).toBeUndefined()

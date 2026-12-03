@@ -25,6 +25,14 @@ const SUBJECT_MAX = 500
 const BODY_MAX = 20_000
 // The store takes a document's fields up to 1 MiB of JSON; the rest is room for the title.
 const DOCUMENT_BYTES = 1_040_000
+// The document type's own limit on `text` (record-types.ts): plain ASCII fits the bytes above and still exceeds it.
+const DOCUMENT_CHARACTERS = 1_000_000
+
+const toCharacters = (text: string, most: number): string => {
+  if (text.length <= most) return text
+  const line = text.lastIndexOf("\n", most)
+  return text.slice(0, line > 0 ? line : most)
+}
 
 const isConnectionsHeader = (cells: string[]) =>
   cells.includes("first name") && cells.includes("last name") && cells.includes("url")
@@ -411,7 +419,7 @@ export const envelopeOfLinkedin = (
       continue
     }
     const whole = textOfFile(file)
-    const text = fitted(whole, DOCUMENT_BYTES)
+    const text = fitted(toCharacters(whole, DOCUMENT_CHARACTERS), DOCUMENT_BYTES)
     if (text.length < whole.length)
       issues.push({ file: file.name, message: "larger than a document takes: the rest is not searchable" })
     documents.push({
