@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { CliError, isCliError } from "@wirecat/cli-base"
 import type { Pagination } from "@wirecat/cli-base/codegen/runtime"
 import type { ApiCommandInput } from "../../cli/bot/api.js"
@@ -156,6 +157,12 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
     return records
   }
 
+  const shapeOf = ({ list, map }: ReturnType<typeof entityOf>) =>
+    createHash("sha256")
+      .update(JSON.stringify([list.selection, map]))
+      .digest("hex")
+      .slice(0, 8)
+
   const readChanges = async <K extends TrackerKind>(
     kind: K,
     cursor: string | null,
@@ -163,8 +170,11 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
     context?: TrackerCallContext,
   ): Promise<TrackerChanges<TrackerRecords[K]>> => {
     const entity = entityOf(kind)
-    const since = cursor === null ? null : Date.parse(cursor)
-    if (since !== null && Number.isNaN(since)) return { reset: true }
+    const shape = shapeOf(entity)
+    const [time = "", read] = cursor?.split("#") ?? []
+    const since = cursor === null ? null : Date.parse(time)
+    // Rows copied before the CLI read a new field lack it until they change, so the kind is listed once more.
+    if (since !== null && (Number.isNaN(since) || read !== shape)) return { reset: true }
     const { token, started } = pageOf(page, now())
     const send = metered(context)
     const changes = since !== null ? entity.changes : undefined
@@ -176,7 +186,7 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
     )
     const items = await mapped(kind, rows, send)
     return next === undefined
-      ? { items, hasMore: false, cursor: new Date(started).toISOString() }
+      ? { items, hasMore: false, cursor: `${new Date(started).toISOString()}#${shape}` }
       : { items, hasMore: true, nextCursor: `${next}@${started}` }
   }
 
@@ -224,6 +234,23 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
             )
             if (found === null) throw new CliError("invalid_response", `${manifest.provider} named no signed-in user`)
             return found
+          },
+        }
+      : {}),
+    ...(manifest.identified
+      ? {
+          async identified(kind: TrackerKind, reference: string) {
+            const one = manifest.identified?.[kind]
+            if (!one || !new RegExp(one.pattern, "i").test(reference)) return undefined
+            try {
+              return crmValues.id(
+                at(await options.call(one.call.operation, trackerInputOf(one.call, { id: reference })), one.path),
+              )
+            } catch (error) {
+              // GraphQL has no 404: Linear answers an unknown id as an invalid input.
+              if (isCliError(error) && ["not_found", "validation_error"].includes(error.code)) return null
+              throw error
+            }
           },
         }
       : {}),
