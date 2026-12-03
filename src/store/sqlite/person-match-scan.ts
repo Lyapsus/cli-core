@@ -28,7 +28,7 @@ const MOST_SHARING = 6
 const CURSOR = "people.scan"
 
 /** Raised when a rule changes what a pass finds in values nobody touched: the next pass then reads everything once. */
-const RULES = 8
+const RULES = 9
 
 /**
  * A shared mailbox says little alone, so its proposal is scored by what else the two people have in common.
@@ -41,8 +41,7 @@ const SHARED_SCORE = { alone: 0.1, personLike: 0.05, name: 0.4, trace: 0.3, weak
  * people alone have but that does not join (a CRM's or a card's), one name with a phone or an address only these two
  * hold, and a pair the owner rejected that meets new evidence of that kind are 0.7; one name with a chat or a company
  * domain in one source, and a meeting guest's typed address, 0.5; a phone or personal address 3–6 people share, 0.4;
- * one name alone, written in private chats the owner answers on two messengers, 0.3. One full name held by exactly
- * one person in each of two sources is 0.4 when their address spells it and 0.3 when nothing else agrees.
+ * one name alone, written in private chats the owner answers on two messengers, 0.3.
  */
 export const PROPOSAL_SCORE = {
   ownPhone: 0.7,
@@ -51,9 +50,7 @@ export const PROPOSAL_SCORE = {
   nameAndPlace: 0.5,
   guestEmail: 0.5,
   group: 0.4,
-  nameAndAddress: 0.4,
   nameInChats: 0.3,
-  nameAcrossSources: 0.3,
 }
 
 /**
@@ -594,50 +591,48 @@ const sameNameInChats = (pass: Pass, holders: { identity: number; provider: stri
     }
 }
 
-const identitiesOf = ({ database }: StoreContext, person: number) =>
-  database
-    .prepare(
-      "SELECT i.id, i.provider, i.external_id, i.email FROM identity_links l JOIN identities i ON i.id = l.identity_id " +
-        "WHERE l.person_id = ? ORDER BY i.id",
-    )
-    .all(person)
-
-/** `anna.ryabova@…` or `ryabova_anna@…` spells `Анна Рябова`; a bare first name or initials spell nobody. */
-const addressSpells = (address: unknown, key: string): boolean => {
-  const local = addressOf(address)?.split("@")[0]
-  return local !== undefined && nameSkeletons(local).length >= 2 && fullFormKey(local) === key
-}
-
 /**
- * One full name, short forms read as full, held by exactly two people whose sources do not overlap, such as a
- * Telegram contact and a mail sender. A messenger rarely shows an address or a number, so the name is all the two
- * have in common: never a join, a proposal the owner decides. A third holder makes them namesakes, and one name in a
- * single source is two accounts, so neither proposes. A pair the owner rejected or separated stays apart.
+ * The owner's ruling (2026-12-03): a false merge costs less than a missed one, so one first and last name joins
+ * people, in one source or across sources, short forms read as full (`fullFormKey`). Namesakes all join, recorded as
+ * `same-name-namesakes` so the owner sees why. A single word, a short form of two names (`Саша`), a bot or a company,
+ * the owner, and a pair the owner rejected or separated stay apart. `people unmerge` undoes each merge.
  */
-const sameNameAcrossSources = (pass: Pass, [from, to]: [number, number], key: string) => {
-  const { context, index, notByName } = pass
-  if (notByName.has(from) || notByName.has(to) || nameSkeletons(key).length < 2) return
-  if (index.rejected(from, to) !== undefined || separated(context, from, to)) return
-  const [one, other] = [identitiesOf(context, from), identitiesOf(context, to)]
-  const theirs = new Set(other.map(({ provider }) => String(provider)))
-  if (one.length === 0 || other.length === 0 || one.some(({ provider }) => theirs.has(String(provider)))) return
-  const spelled = [...one, ...other].some(
-    (row) => addressSpells(row.email, key) || (row.provider === "email" && addressSpells(row.external_id, key)),
-  )
-  const where = (rows: Record<string, unknown>[]) =>
-    [...new Set(rows.map(({ provider }) => String(provider)))].join(", ")
-  propose(pass, {
-    identity: Number(one[0]?.id),
-    with: Number(other[0]?.id),
-    from,
-    to,
-    joins: "person",
-    signal: "name",
-    score: spelled ? PROPOSAL_SCORE.nameAndAddress : PROPOSAL_SCORE.nameAcrossSources,
-    reason:
-      `the same name «${nameOf(context, from)}» on ${where(one)} and «${nameOf(context, to)}» on ${where(other)}` +
-      (spelled ? "; the address spells it" : "; nothing else in common"),
-  })
+const sameNameMerge = (pass: Pass, named: number[], key: string) => {
+  const { context, index, result } = pass
+  const words = nameSkeletons(key)
+  // `Employee 1` and `Employee 11` share a skeleton: a word without letters names no one.
+  if (words.length < 2 || words.some((word) => !/\p{L}/u.test(word))) return
+  const people = named.filter((one) => !pass.notByName.has(one)).sort((a, b) => a - b)
+  if (people.length < 2) return
+  const method = people.length > 2 ? "same-name-namesakes" : "same-name"
+  const apart = (from: number, into: number): boolean => {
+    const persons = [String(from), String(into)]
+    if (separated(context, from, into)) {
+      result.skipped.push({ persons, signal: method, reason: "identity.separated" })
+      return true
+    }
+    if (index.rejected(from, into) !== undefined) {
+      result.skipped.push({ persons, signal: method, reason: "identity.rejected" })
+      return true
+    }
+    return touchesOwner(pass, from, into, method) || touchesBot(pass, from, into, method)
+  }
+  // Each person joins the first group it may: one pair the owner undid keeps only that pair apart.
+  const groups: number[] = []
+  for (const from of people) {
+    const at = groups.findIndex((into) => !apart(from, into))
+    if (at === -1) {
+      groups.push(from)
+      continue
+    }
+    const into = groups[at] as number
+    const kept = mergePerson(context, from, into, { method, by: BY })
+    const gone = kept === into ? from : into
+    index.merged(gone, kept)
+    resolveNames(context, kept)
+    result.merged.push({ into: String(kept), from: String(gone), signal: method })
+    groups[at] = kept
+  }
 }
 
 /**
@@ -767,15 +762,15 @@ export const scanMatches = (context: StoreContext, { full = false }: { full?: bo
   pass.notByName = notByNameOf(database)
   write(database, () => forgetNameProposals(database, pass.notByName))
   const changedPeople = changed === undefined ? undefined : peopleOfIdentities(context, changed)
+  const touchedPeople = (people: number[]) =>
+    people.length > 1 && (changedPeople === undefined || people.some((one) => changedPeople.has(one)))
+  for (const [key, { people }] of peopleByNameKey(database, fullFormKey))
+    if (touchedPeople(people)) write(database, () => sameNameMerge(pass, people, key))
   for (const { people, name } of peopleByNameKey(database).values())
-    if (people.length > 1 && (changedPeople === undefined || people.some((one) => changedPeople.has(one))))
-      write(database, () => sameName(pass, people, name))
+    if (touchedPeople(people)) write(database, () => sameName(pass, people, name))
   for (const holders of chatNames(database).values())
     if (holders.length > 1 && (changed === undefined || holders.some(({ identity }) => changed.has(identity))))
       write(database, () => sameNameInChats(pass, holders))
-  for (const [key, { people }] of peopleByNameKey(database, fullFormKey))
-    if (people.length === 2 && (changedPeople === undefined || people.some((one) => changedPeople.has(one))))
-      write(database, () => sameNameAcrossSources(pass, people as [number, number], key))
   write(database, () => renameFromOwnAccounts(context))
   write(database, () =>
     database

@@ -268,14 +268,28 @@ for (const [full, short] of Object.entries(SHORT_FORMS))
 /** A word's skeleton with the skeletons of the full names it may stand for: `iarik` gives `iarik` and `iaroslav`. */
 export const fullNames = (skeleton: string): string[] => [skeleton, ...(FULL_NAMES.get(skeleton) ?? [])]
 
+/** Full names that are one name spelled two ways, so a short form of both (`Alex`, `Kate`, `Steve`) is not ambiguous. */
+const ONE_NAME: Record<string, string> = Object.fromEntries(
+  [
+    ["Alexander", "Александр"],
+    ["Catherine", "Katherine"],
+    ["Steven", "Stephen"],
+  ].map(([other, kept]) => [wordSkeleton(other as string), wordSkeleton(kept as string)]),
+)
+
+const oneName = (skeleton: string): string => ONE_NAME[skeleton] ?? skeleton
+
 /**
- * `variantKey` with each short form read as its full name: `Аня Рябова` and `Anna Ryabova` give one key. A short form
- * of two full names (`Саша`, `Женя`) stays as written, so it never picks one of them.
+ * `variantKey` with each short form read as its full name: `Аня Рябова` and `Anna Ryabova` give one key, and so do
+ * `Alex Smith` and `Александр Smith`. A name with a short form of two full names (`Саша`, `Женя`) has no key, since it
+ * may be either of them.
  */
 export const fullFormKey = (name: string | null | undefined): string | null => {
-  const words = nameSkeletons(name).map((word) => {
-    const full = FULL_NAMES.get(word) ?? []
-    return full.length === 1 ? (full[0] as string) : word
-  })
+  const words: string[] = []
+  for (const word of nameSkeletons(name)) {
+    const full = [...new Set((FULL_NAMES.get(word) ?? [word]).map(oneName))]
+    if (full.length > 1) return null
+    words.push(full[0] as string)
+  }
   return words.length === 0 ? null : words.sort().join(" ")
 }

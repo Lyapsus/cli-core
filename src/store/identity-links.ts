@@ -201,8 +201,15 @@ export interface IdentityLinkFilter {
 export interface MatchScan {
   /** Every identity was read, not only those changed since the last pass. */
   full: boolean
-  /** People joined without asking: the same personal address, or a phone two people have or each source has once. */
-  merged: { into: string; from: string; signal: "same-email" | "same-phone" }[]
+  /**
+   * People joined without asking: the same personal address, a phone two people have or each source has once, or one
+   * first and last name (`same-name`; `same-name-namesakes` when more than two people had it).
+   */
+  merged: {
+    into: string
+    from: string
+    signal: "same-email" | "same-phone" | "same-name" | "same-name-namesakes"
+  }[]
   /** Proposals opened, or open ones met again. */
   proposed: { id: string; persons: [string, string]; signal: IdentityLinkSignal; opened: boolean }[]
   /** Pairs left apart, with why: the owner separated or rejected them, or too many people share the value. */
