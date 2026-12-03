@@ -1,63 +1,77 @@
 import { existsSync, statSync } from "node:fs"
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
-import { Command, Option } from "commander"
+import { Command } from "commander"
 import type { AppIdentity } from "../ports/app.js"
 import type { MessageStore } from "../store/message-store.js"
 import { storePath } from "../store/path.js"
 import type { SystemEvent, SystemEventFilter, SystemEventsPosition } from "../store/store.js"
 import { openStore } from "../store/store.js"
-import { SYSTEM_EVENT_CATEGORIES, SYSTEM_EVENT_LEVELS, SYSTEM_EVENT_TYPES } from "../system-events/types.js"
+import { SYSTEM_EVENT_TYPES } from "../system-events/types.js"
 import { environmentOf, outputFor } from "./context.js"
 import { LOCAL_READ } from "./effects.js"
 import { itemOf, listOf, renderAnswer, snakeKeys } from "./envelope.js"
+import { type QueryWords, typedQuery, withQuery } from "./list-query.js"
 import { positiveCount } from "./paging.js"
+import { lineOf, rootOf } from "./steps.js"
+import { SYSTEM_EVENTS_QUERY, systemEventMatch } from "./system-events-query.js"
 import { upkeepCommand } from "./upkeep.js"
 
 const POLL_MS = 250
 
-const seqOf = (flag: string) => (value: string) => {
+const cursorOf = (command: Command) => (value: string) => {
   if (!/^\d+$/.test(value.trim()))
-    throw new CliError("validation_error", `${flag} takes an event's seq, not "${value}"`)
+    throw new CliError(
+      "validation_error",
+      `--cursor takes a page's next_cursor or an event's seq, a whole number, not "${value}"; ` +
+        `\`${lineOf(command, "system-events list --cursor 0")}\` lists from the oldest kept event`,
+      { param: "cursor" },
+    )
   return Number(value)
 }
 
-interface FilterFlags {
-  type?: string[]
-  category?: SystemEventFilter["category"]
-  level?: SystemEventFilter["level"]
-  tool?: string
-}
-
-const withFilters = (command: Command): Command =>
-  command
-    .addOption(
-      new Option("--type <type>", "a type, or every type of an area with sync.*; give it again for more").argParser(
-        (value: string, previous: string[] | undefined) => [...(previous ?? []), value],
-      ),
-    )
-    .addOption(new Option("--category <category>", "one category").choices(SYSTEM_EVENT_CATEGORIES))
-    .addOption(new Option("--level <level>", "this level and those above it").choices(SYSTEM_EVENT_LEVELS))
-    .option("--tool <tool>", "only what this tool wrote: tg, mail, wcat")
-
 /** The profile typed as the first word narrows the list; without one, every profile is read and the answer says so. */
-const filterOf = (command: Command, flags: FilterFlags): SystemEventFilter => {
+const filterOf = (command: Command, words: QueryWords, path: string): SystemEventFilter => {
   const profile = command.optsWithGlobals<{ profile?: string }>().profile
-  return {
-    ...(flags.type ? { types: flags.type } : {}),
-    ...(flags.category ? { category: flags.category } : {}),
-    ...(flags.level ? { level: flags.level } : {}),
-    ...(flags.tool ? { tool: flags.tool } : {}),
-    ...(profile ? { profile } : {}),
-  }
+  return { ...systemEventMatch(typedQuery(words), path, rootOf(command).name()), ...(profile ? { profile } : {}) }
 }
 
-const reading = async <T>(command: Command, work: (store: MessageStore) => Promise<T>): Promise<T | undefined> => {
+/** The command line again, with the query as typed, so a fix keeps the reader's filter. */
+const again = (command: Command, words: QueryWords, path: string, flags: string): string => {
+  const query = typedQuery(words).trim()
+  const quoted = query === "" ? "" : /[\s()"]/.test(query) ? ` '${query.replaceAll("'", "'\\''")}'` : ` ${query}`
+  return lineOf(command, `${path}${quoted}${flags}`)
+}
+
+/** The store's own words name no command; the reader is told the one that goes on. */
+const placeLost = (command: Command, words: QueryWords, error: unknown): never => {
+  const reason = isCliError(error) ? error.details.reason : undefined
+  if (isCliError(error) && (reason === "system-events.truncated" || reason === "system-events.ahead")) {
+    const { since, floor, head } = error.details as { since: number; floor: number; head: number }
+    const from = (cursor: number) => `\`${again(command, words, "system-events list", ` --cursor ${cursor}`)}\``
+    throw new CliError(
+      "validation_error",
+      reason === "system-events.truncated"
+        ? `events after seq ${since} were pruned up to seq ${floor} before this reader got them, so some are lost; ` +
+            `go on from the oldest kept with ${from(floor)}, or from now with ${from(head)}`
+        : `seq ${since} is past the newest event, ${head}: the store was reset or restored since this reader's ` +
+            `last page, so its events are new; start again with ${from(floor)}`,
+      error.details,
+    )
+  }
+  throw error
+}
+
+const reading = async <T>(
+  command: Command,
+  words: QueryWords,
+  work: (store: MessageStore) => Promise<T>,
+): Promise<T | undefined> => {
   const env = environmentOf(command).env ?? process.env
   if (!existsSync(storePath(env))) return undefined
   const store = await openStore({ env, readOnly: true })
   try {
-    return await work(store)
+    return await work(store).catch((error: unknown) => placeLost(command, words, error))
   } finally {
     await store.close()
   }
@@ -71,39 +85,47 @@ export const systemEventsCommand = upkeepCommand((app: AppIdentity): Command => 
     "what happened in the tools: syncs, expired sign-ins, schedules, serves, store changes — typed, few, no content",
   )
 
-  withFilters(
+  withQuery(
     annotate(command.command("list"), {
       examples: [
-        `${app.command} system-events list --level warning`,
-        `${app.command} system-events list --since 812 --type sync.*`,
+        `${app.command} system-events list "level:(warning OR error)"`,
+        `${app.command} system-events list type:sync.* --cursor 812`,
       ],
       effects: LOCAL_READ,
     }),
+    SYSTEM_EVENTS_QUERY,
   )
     .description(
-      "events of every tool and profile, oldest first; with --since only those after that seq, so a reader keeps " +
-        "its place; a profile typed first reads only that profile's",
+      "events of every tool and profile, oldest first; without --cursor the newest, with it those after it, so a " +
+        "reader keeps its place; a profile typed first reads only that profile's",
     )
-    .option("--since <seq>", "only events after this seq; a page's last seq goes on from it", seqOf("--since"))
+    .option(
+      "--cursor <cursor>",
+      "go on after this point: page.next_cursor, or on the last page the last event's seq; 0 for the oldest kept",
+    )
     .option("--limit <n>", "events at most, 1–1000; 100 if not given", positiveCount("--limit"))
-    .action(async function (this: Command) {
-      const flags = this.opts<FilterFlags & { since?: number; limit?: number }>()
+    .action(async function (this: Command, words: QueryWords) {
+      const flags = this.opts<{ cursor?: string; limit?: number }>()
+      const cursor = flags.cursor === undefined ? undefined : cursorOf(this)(flags.cursor)
       const limit = Math.min(flags.limit ?? 100, 1000)
-      const filter = filterOf(this, flags)
-      const page = await reading(this, (store) =>
-        store.systemEvents.list({ ...filter, ...(flags.since === undefined ? {} : { since: flags.since }), limit }),
+      const filter = filterOf(this, words, "system-events list")
+      const page = await reading(this, words, (store) =>
+        store.systemEvents.list({ ...filter, ...(cursor === undefined ? {} : { since: cursor }), limit }),
       )
-      // One answer with the reader's place in it (`head`, `floor`, the file's `store` id), not a page of rows.
+      const items = page?.items ?? []
+      // Without a cursor the page is the newest events: nothing comes after it yet.
+      const more = cursor !== undefined && (page?.hasMore ?? false)
+      const last = items.at(-1)?.seq
       renderAnswer(
         this,
         outputFor(this),
-        itemOf({
-          store: page?.store ?? null,
-          head: page?.head ?? 0,
-          floor: page?.floor ?? 0,
-          profiles: filter.profile ?? "all",
-          has_more: page?.hasMore ?? false,
-          events: (page?.items ?? []).map(shown),
+        listOf("system-events list", {
+          items: items.map(shown),
+          limit,
+          has_more: more,
+          paging: "cursor",
+          ...(more && last !== undefined ? { cursor: String(last) } : {}),
+          args: typedQuery(words) ? { query: typedQuery(words) } : {},
         }),
       )
     })
@@ -125,30 +147,40 @@ export const systemEventsCommand = upkeepCommand((app: AppIdentity): Command => 
       )
     })
 
-  withFilters(
+  withQuery(
     annotate(command.command("watch"), {
-      examples: [`${app.command} system-events watch --since now --level error --jsonl`],
+      examples: [`${app.command} system-events watch level:error --jsonl`],
       effects: LOCAL_READ,
       lifetime: "persistent",
       mcp: false,
     }),
+    SYSTEM_EVENTS_QUERY,
   )
     .description(
       "print events as they are written, by any tool, until Ctrl-C or --timeout; " +
         'a replaced store (reset, restore) prints {"type":"reset"} and goes on from its head',
     )
-    .option("--since <seq|now>", "start after this seq, or from now", "now")
-    .action(async function (this: Command) {
-      const flags = this.opts<FilterFlags & { since: string }>()
+    .option("--cursor <cursor>", "start after this point, a page's next_cursor; left out, from now")
+    .action(async function (this: Command, words: QueryWords) {
+      const flags = this.opts<{ cursor?: string }>()
       const output = outputFor(this)
       if (output.format === "json")
-        throw new CliError("validation_error", "watch is a stream — use --jsonl for one event per line")
-      const since = flags.since === "now" ? undefined : seqOf("--since")(flags.since)
+        throw new CliError(
+          "validation_error",
+          `system-events watch is a stream and has no single JSON answer; run ` +
+            `\`${again(this, words, "system-events watch", " --jsonl")}\` for one event per line`,
+        )
+      const since = flags.cursor === undefined ? undefined : cursorOf(this)(flags.cursor)
+      const filter = filterOf(this, words, "system-events watch")
       const environment = environmentOf(this)
       const env = environment.env ?? process.env
       const path = storePath(env)
       if (!existsSync(path))
-        throw new CliError("not_found", `no store at ${path} yet; the first command that syncs creates it`)
+        throw new CliError(
+          "not_found",
+          `no store at ${path} yet, so there are no events to watch; the first command that syncs creates it, ` +
+            `and \`${app.command} doctor\` says what to set up first`,
+        )
       const phase = environment.untilStopped?.()
       const stop = phase
         ? AbortSignal.any([phase, ...[environment.signal].filter((one): one is AbortSignal => one !== undefined)])
@@ -158,7 +190,7 @@ export const systemEventsCommand = upkeepCommand((app: AppIdentity): Command => 
         await followSystemEvents({
           open: () => openStore({ env, readOnly: true }),
           fileOf: () => fileIdOf(path),
-          filter: filterOf(this, flags),
+          filter,
           ...(since === undefined ? {} : { since }),
           signal: stop,
           onEvent: (event) =>
