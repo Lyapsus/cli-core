@@ -54,12 +54,37 @@ local model, as before.
 - **Tracker CLIs: more to write.** `issues create` and `update` take `--due` and `--milestone`, `update` takes
   `--add-label` and `--remove-label`, and `milestones create` makes a milestone, where the tracker has them.
 - **Tracker reads say how old the copy is**: `meta.as_of` and `meta.stale`, with a line on stderr after 15 minutes.
+- **Every shared sync prints its progress under `--json`.** CRM, tracker, code, calendar, content, mail, document and
+  meeting syncs write `{"event":"progress","step":"sync","chats":null,"chats_done":null,"fetched","total"}` to stderr, at
+  most twice a second, as `messages sync` already did: counts only, never a name. `total` is set where the source says
+  how much there is (documents, meetings, most mailboxes), else null. The run's log keeps the same counts as
+  `sync.progress`. A CLI gets this from `run()` or `startCli`, with no code of its own; an agent's MCP call prints none.
+- **`system_event` is an answer entity**, so `system-events list` lists its query fields in help and in
+  `commands --json`. The shared commands' lint test now mounts `system-events`.
+- **`sharedTranscribeEngine(env)`** answers which engine `wcat models speech set` chose for every tool, `local` when
+  unset. A host that runs its own local pipeline and calls `transcriptionEngine` only for a service (Zoom) uses it, so
+  a profile with no `transcribe_engine` follows the shared setting too.
 
 ### Changed — may break callers
 
 - **A tracker write's `--dry-run` finds what it names.** A wrong id or name is now an error there, where it used to
   pass. `plan` shows each field before and after, and `refused_by` names a permission that would refuse the write.
 - **`TRACKER_KINDS` has `milestone`** and `TRACKER_WRITES` too: a record keyed by every kind needs the new one.
+- **`system-events list` and `watch` narrow with a query and go on with `--cursor`, so a CLI can mount them.**
+  `cli-dev lint` refused the flags of 3.10.4, and no CLI had mounted the command yet. Now:
+  `system-events list "level:(warning OR error)" type:sync.* tool:tg --cursor 812`. The fields are `type` (a type,
+  or an area and `.*`), `category`, `level` and `tool`. Terms of different fields are joined by AND, and one field
+  takes several values as `field:(a OR b)`. `level:warning` is that level only, no longer "and above". A type the
+  registry does not have is refused and names `system-events types`. `--cursor` replaces `--since <seq>`.
+- **`system-events list` answers the shared list envelope.** The events are `items`, and `page.next_cursor` is where
+  the next page starts; on the last page a reader goes on from the last event's `seq`. Without `--cursor` the list is
+  the newest events. `store`, `head`, `floor` and `profiles` are no longer in the answer, and `--json=type,level`
+  now narrows each event. `watch` without `--cursor` starts from now, so the `now` value is gone. In the TypeScript
+  API, `SystemEventFilter` takes `categories`, `levels` and `tools` lists instead of `category`, `level` (the
+  lowest) and `tool`.
+- **A lost place and a missing store name the command to run.** A cursor whose events were pruned
+  (`system-events.truncated`) or that is past the newest event because the store was reset or restored (the new
+  `system-events.ahead`) answers the exact `system-events list … --cursor` line, with the query as typed.
 
 ### Fixed
 
@@ -81,6 +106,8 @@ local model, as before.
 - **`users`, `teams`, `states` and `labels list` show up to 500 rows** instead of 50, and a cut list says so on stderr.
 - **A new field reaches the rows already copied**: a tracker's next `sync` lists a kind once more when the CLI reads more
   of it than before. The first sync after this release is therefore a long one, and may need a second run.
+- **A write's `--dry-run` still names its keys when it cannot find what it names**: with no body for a raw `api`
+  write, or with no profile or sign-in on this computer. A body or a name the copy lacks still fails the preview.
 
 ## 3.11.1 — 03.12.2026
 
