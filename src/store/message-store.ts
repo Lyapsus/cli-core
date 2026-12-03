@@ -47,6 +47,7 @@ import type { MemoriesStore } from "./sqlite/memories.js"
 import type { SourceMentionStore } from "./sqlite/mention-sources.js"
 import type { TransactionsStore } from "./sqlite/money-transactions.js"
 import type { NotesStore } from "./sqlite/notes.js"
+import type { NotificationRulesStore, NotificationsStore } from "./sqlite/notifications.js"
 import type { OrdersStore } from "./sqlite/orders.js"
 import type { ProductsStore } from "./sqlite/products.js"
 import type { ProposedActionsStore } from "./sqlite/proposed-actions.js"
@@ -208,6 +209,10 @@ export interface MessageStoreAreas {
   readonly recordingRules: RecordingRulesStore
   /** What each recording rule did to each recording: steps, deliveries, their attempts. @experimental */
   readonly recordingOutcomes: RecordingOutcomesStore
+  /** What the tools told the owner, and how each channel's try went. @experimental */
+  readonly notifications: NotificationsStore
+  /** The owner's notification rules; the shipped ones live in code until one of their name is saved. @experimental */
+  readonly notificationRules: NotificationRulesStore
   /** What each import said, by the source's identity; `ingest` (services) is the way in. @experimental */
   readonly records: RecordStore
   /** What agents concluded: summaries, digests, facts, preferences, each with evidence and a scope. @experimental */

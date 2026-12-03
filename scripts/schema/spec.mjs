@@ -11,6 +11,7 @@ import { annotationTransferTable, documentHistoryTables, documentRemoval } from 
 import { enrichmentTables } from "./enrichments.mjs"
 import { financeTables } from "./finance.mjs"
 import { mailSortingTables } from "./mail-sorting.mjs"
+import { notificationTables } from "./notifications.mjs"
 import { recordingTables } from "./recordings.mjs"
 import { recordTables } from "./records.mjs"
 import { linkRevisionsTable, RELATIONSHIP_KEY, relationshipColumns } from "./relationships.mjs"
@@ -985,6 +986,7 @@ const NEW = {
       ],
       keys: ["INDEX (status, created_at)"],
     },
+    ...notificationTables,
     ...systemEventsTables,
     {
       name: "agent_actions",

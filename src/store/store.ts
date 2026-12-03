@@ -64,6 +64,7 @@ import { sourceMentionStoreOver } from "./sqlite/mention-sources.js"
 import { transactionsStoreOver } from "./sqlite/money-transactions.js"
 import { noteSearchOver } from "./sqlite/note-search.js"
 import { notesStoreOver } from "./sqlite/notes.js"
+import { notificationRulesOver, notificationsStoreOver } from "./sqlite/notifications.js"
 import type { StoreContext } from "./sqlite/open.js"
 import { openStoreContext, type StoreOptions } from "./sqlite/open-store.js"
 import { ordersStoreOver } from "./sqlite/orders.js"
@@ -89,6 +90,11 @@ import { type TagsStore, tagsStoreOver } from "./tags.js"
 import { type AccountVectors, accountVectorsOver, vectorsStoreOver } from "./vectors.js"
 
 export type { ChatHistoryShape, StoredHistorySkip } from "./sqlite/history-skips.js"
+export {
+  DELIVERY_STATUSES,
+  type StoredDelivery,
+  type StoredNotification,
+} from "./sqlite/notifications.js"
 export { BACKFILL_ON_OPEN, type StoreOptions } from "./sqlite/open-store.js"
 export type { ChatScope, NewestMessage, ReplyDelay, WaitingChat } from "./sqlite/reply-times.js"
 export { rollBack } from "./sqlite/rollback-copy.js"
@@ -209,6 +215,8 @@ const storeOver = (context: StoreContext): MessageStore => {
   const templates = once(() => templateStoreOver(context))
   const recordingRules = once(() => recordingRulesOver(context))
   const recordingOutcomes = once(() => recordingOutcomesOver(context))
+  const notifications = once(() => notificationsStoreOver(context))
+  const notificationRules = once(() => notificationRulesOver(context))
   const records = once(() => recordStoreOver(context))
   const memories = once(() => memoriesStoreOver(context, memoryRanker(context)))
   const proposedActions = once(() => proposedActionsStoreOver(context))
@@ -382,6 +390,12 @@ const storeOver = (context: StoreContext): MessageStore => {
     },
     get recordingOutcomes() {
       return recordingOutcomes()
+    },
+    get notifications() {
+      return notifications()
+    },
+    get notificationRules() {
+      return notificationRules()
     },
     get records() {
       return records()
