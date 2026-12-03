@@ -1449,7 +1449,7 @@ MatchScan · interface · full: boolean;
 MatchScan · interface · merged: {
 MatchScan · interface · into: string;
 MatchScan · interface · from: string;
-MatchScan · interface · signal: "same-email" | "same-phone";
+MatchScan · interface · signal: "same-email" | "same-phone" | "same-name" | "same-name-namesakes";
 MatchScan · interface · }[];
 MatchScan · interface · proposed: {
 MatchScan · interface · id: string;

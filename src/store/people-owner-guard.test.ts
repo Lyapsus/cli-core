@@ -172,15 +172,15 @@ describe("shared signals (SEC-177)", () => {
 })
 
 describe("one name across sources (SEC-177, BUG-678)", () => {
-  it("in two scripts with a phone only these two have is proposed, never joined", async () => {
+  it("in two scripts joins by the name (the owner's ruling, 2026-12-03), never by a CRM's shared phone", async () => {
     const store = await open()
     await store.people.savePeople(CRM, [{ id: "contact/5", name: "Светлана Кузнецова", phone: "+7 900 000-00-01" }])
     await store.people.savePeople(CRM, [{ id: "contact/6", name: "Svetlana Kuznetsova", phone: "+7 900 000-00-01" }])
 
     const scan = await store.people.scanMatches()
 
-    expect(scan.merged).toEqual([])
-    expect(scan.proposed.length).toBeGreaterThan(0)
+    expect(scan.merged).toMatchObject([{ signal: "same-name" }])
+    expect(await uidOf(store, "bitrix24", "contact/5")).toBe(await uidOf(store, "bitrix24", "contact/6"))
   })
 
   it("and only a company's mail domain in common is not proposed between sources", async () => {

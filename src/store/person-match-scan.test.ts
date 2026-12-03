@@ -117,11 +117,12 @@ describe("a shared mailbox (NEED-2526)", () => {
 
   it("scores higher when the two people have one name, and higher again with a chat they are both in", async () => {
     const store = await open()
+    // One word each: a first and last name joins the two by name before the mailbox is weighed.
     await store.people.savePeople(PERSONAL, [
-      { id: "5", name: "Ana Diaz", email: "info@shop.example" },
-      { id: "6", name: "Diaz Ana", email: "info@shop.example" },
-      { id: "8", name: "Bo Lind", email: "hello@cafe.example" },
-      { id: "9", name: "Bo Lind", email: "hello@cafe.example" },
+      { id: "5", name: "Ana", email: "info@shop.example" },
+      { id: "6", name: "ana", email: "info@shop.example" },
+      { id: "8", name: "Bo", email: "hello@cafe.example" },
+      { id: "9", name: "Bo", email: "hello@cafe.example" },
     ])
     await store.chats.saveChats(PERSONAL, [
       { id: "g", title: "g", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: 40 },
@@ -136,7 +137,7 @@ describe("a shared mailbox (NEED-2526)", () => {
       ["telegram:8", 0.7],
     ])
     expect(found.find(({ score }) => score === 0.7)?.reason).toBe(
-      "both have the shared mailbox hello@cafe.example; the same name «Bo Lind»; a chat they are both in",
+      "both have the shared mailbox hello@cafe.example; the same name «Bo»; a chat they are both in",
     )
     expect(found.find(({ score }) => score === 0.7)?.evidence).toHaveLength(1)
   })
@@ -181,7 +182,7 @@ describe("a shared mailbox (NEED-2526)", () => {
   it("from the no-reply family proposes no one", async () => {
     const store = await open()
     await store.people.savePeople(PERSONAL, [{ id: "5", name: "Ana Diaz", email: "noreply@shop.example" }])
-    await store.people.savePeople(MAX, [{ id: "7", name: "Ana Diaz", email: "noreply@shop.example" }])
+    await store.people.savePeople(MAX, [{ id: "7", name: "Bo Lind", email: "noreply@shop.example" }])
 
     const scan = await store.people.scanMatches({ full: true })
 
@@ -349,8 +350,9 @@ describe("a match whose two people are a company's mailboxes (NEED-2573)", () =>
   const mailboxPair = async () => {
     const store = await open()
     await store.people.savePeople(MAIL, [
-      { id: "pro@synthetic-telco.com", name: "Telco Business", email: "pro@synthetic-telco.com" },
-      { id: "b2b@synthetic-telco.com", name: "telco business", email: "b2b@synthetic-telco.com" },
+      // One word: a two-word name would join the two by name before anyone is asked.
+      { id: "pro@synthetic-telco.com", name: "Telcobiz", email: "pro@synthetic-telco.com" },
+      { id: "b2b@synthetic-telco.com", name: "telcobiz", email: "b2b@synthetic-telco.com" },
     ])
     await store.people.scanMatches({ full: true })
     const [proposal] = (await store.people.linkProposals({ limit: 50, offset: 0 })).items
@@ -379,7 +381,7 @@ describe("a match whose two people are a company's mailboxes (NEED-2573)", () =>
     expect([...result.people].sort()).toEqual([...(proposal?.persons ?? [])].sort())
     const named = (await raw()).prepare("SELECT name FROM organizations").all()
     expect(named).toHaveLength(1)
-    expect(String(named[0]?.name).toLowerCase()).toBe("telco business")
+    expect(String(named[0]?.name).toLowerCase()).toBe("telcobiz")
     expect(await kindOf(store, "email", "pro@synthetic-telco.com")).toBe("organization")
     expect(await kindOf(store, "email", "b2b@synthetic-telco.com")).toBe("organization")
     expect(await uidOf(store, "email", "pro@synthetic-telco.com")).not.toBe(
@@ -618,6 +620,7 @@ describe("a meeting guest's typed address", () => {
   })
 })
 
+// `Sasha` may be Aleksandr or Aleksandra, so these names never join by name and the traces still decide.
 describe("the same name and a shared trace", () => {
   const TG: AccountKey = { provider: "telegram", account: "1" }
   const MAIL: AccountKey = { provider: "email", account: "me@example.test" }
@@ -627,8 +630,8 @@ describe("the same name and a shared trace", () => {
   it("proposes two people with one name in a chat they share, and never joins them", async () => {
     const store = await open()
     await store.people.savePeople(TG, [
-      { id: "1", name: "Olga Weber" },
-      { id: "2", name: '"weber olga"' },
+      { id: "1", name: "Sasha Weber" },
+      { id: "2", name: '"weber sasha"' },
     ])
     await store.chats.saveChats(TG, [
       { id: "g", title: "g", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: 400 },
@@ -651,12 +654,12 @@ describe("the same name and a shared trace", () => {
   it("proposes on a company's domain, but not on a free mailbox or a role address", async () => {
     const store = await open()
     await store.people.savePeople(MAIL, [
-      { id: "ana@acme.example", name: "Ana Diaz" },
-      { id: "a.diaz@acme.example", name: "Diaz Ana" },
-      { id: "bo@gmail.com", name: "Bo Lind" },
-      { id: "bo.lind@gmail.com", name: "Bo Lind" },
-      { id: "info@shop.example", name: "Cy Moss" },
-      { id: "sales@shop.example", name: "Cy Moss" },
+      { id: "sasha@acme.example", name: "Sasha Diaz" },
+      { id: "s.diaz@acme.example", name: "Diaz Sasha" },
+      { id: "sasha@gmail.com", name: "Sasha Lind" },
+      { id: "sasha.lind@gmail.com", name: "Sasha Lind" },
+      { id: "info@shop.example", name: "Sasha Moss" },
+      { id: "sales@shop.example", name: "Sasha Moss" },
     ])
 
     await store.people.scanMatches({ full: true })
@@ -670,12 +673,12 @@ describe("the same name and a shared trace", () => {
   it("leaves one name alone without a trace, and skips a name more than six people have", async () => {
     const store = await open()
     await store.people.savePeople(TG, [
-      { id: "10", name: "Ivan Petrov" },
-      { id: "11", name: "Petrov Ivan" },
+      { id: "10", name: "Sasha Petrov" },
+      { id: "11", name: "Petrov Sasha" },
     ])
     await store.people.savePeople(
       MAIL,
-      Array.from({ length: 7 }, (_, n) => ({ id: `al${n}@acme.example`, name: "Al Common" })),
+      Array.from({ length: 7 }, (_, n) => ({ id: `al${n}@acme.example`, name: "Sasha Common" })),
     )
 
     const scan = await store.people.scanMatches({ full: true })
@@ -693,7 +696,7 @@ describe("the same name on a bot, a program or a company", () => {
     (await store.people.linkProposals({ limit: 50, offset: 0 })).items.filter(({ signal }) => signal === "name")
   const newsletter = Array.from({ length: 4 }, (_, n) => ({
     id: `author+topic${n}@newsletter.ru`,
-    name: "Ann Author",
+    name: "Sasha Author",
   }))
 
   it("proposes no one, and drops the proposals made before the sender was known to be a program", async () => {
@@ -725,7 +728,30 @@ describe("the same name on a bot, a program or a company", () => {
     expect(scan.proposed).toEqual([])
   })
 
-  it("never proposes a bot or an organization, and still proposes two people of that name", async () => {
+  it("leaves a newsletter's senders known as programs to their bots, never joined by name", async () => {
+    const store = await open()
+    await store.accounts.saveAccount(MAIL, { name: null })
+    const senders = newsletter.map((one) => ({ ...one, name: "Ann Author" }))
+    await store.people.savePeople(MAIL, senders)
+
+    const database = await raw()
+    const account = Number(database.prepare("SELECT id FROM accounts WHERE provider = 'email'").get()?.id)
+    for (const { id } of senders)
+      database
+        .prepare(
+          "INSERT INTO account_identities (account_id, identity_id, created_at, updated_at, mail_signals) " +
+            "SELECT ?, id, 0, 0, '[\"bulk_never_replied\"]' FROM identities WHERE provider = 'email' " +
+            "AND external_id = ? ON CONFLICT DO UPDATE SET mail_signals = excluded.mail_signals",
+        )
+        .run(account, id)
+    const scan = await store.people.scanMatches({ full: true })
+
+    expect(scan.merged).toEqual([])
+    expect((await store.people.listBots({ limit: 10 })).total).toBe(4)
+    expect(await nameProposals(store)).toEqual([])
+  })
+
+  it("never joins a bot or an organization by name, and still joins two people of that name", async () => {
     const store = await open()
     await store.people.savePeople(MAIL, [
       { id: "ann@acme.ru", name: "Ann Lee" },
@@ -746,16 +772,13 @@ describe("the same name on a bot, a program or a company", () => {
       )
       .run()
 
-    await store.people.scanMatches({ full: true })
+    const scan = await store.people.scanMatches({ full: true })
 
-    const found = await nameProposals(store)
-    expect(found).toHaveLength(1)
-    expect(found[0]?.persons.sort()).toEqual(
-      [
-        `person:${await uidOf(store, "email", "ann@acme.ru")}`,
-        `person:${await uidOf(store, "email", "a.lee@acme.ru")}`,
-      ].sort(),
-    )
+    expect(scan.merged).toMatchObject([{ signal: "same-name" }])
+    const ann = await uidOf(store, "email", "ann@acme.ru")
+    expect(await uidOf(store, "email", "a.lee@acme.ru")).toBe(ann)
+    expect(await uidOf(store, "email", "info.lee@acme.ru")).not.toBe(ann)
+    expect(await nameProposals(store)).toEqual([])
   })
 })
 
@@ -765,10 +788,10 @@ describe("the same company in the CRM", () => {
     await store.crm.saveOrganizations(WORK, [{ externalId: "c1", name: "Acme Ltd" }])
     const atAcme = [{ externalId: "c1" }]
     await store.crm.savePeople(WORK, [
-      { externalId: "1", name: "Kai Berg", organizations: atAcme },
-      { externalId: "2", name: "Kai Berg", organizations: atAcme },
-      { externalId: "3", name: "Lu Park" },
-      { externalId: "4", name: "Lu Park" },
+      { externalId: "1", name: "Sasha Berg", organizations: atAcme },
+      { externalId: "2", name: "Sasha Berg", organizations: atAcme },
+      { externalId: "3", name: "Sasha Park" },
+      { externalId: "4", name: "Sasha Park" },
     ])
 
     await store.people.scanMatches({ full: true })
@@ -776,7 +799,7 @@ describe("the same company in the CRM", () => {
     const found = (await store.people.linkProposals({ limit: 50, offset: 0 })).items.filter(
       ({ signal }) => signal === "name",
     )
-    expect(found).toMatchObject([{ score: 0.5, reason: "same name «Kai Berg» and the same company in the CRM" }])
+    expect(found).toMatchObject([{ score: 0.5, reason: "same name «Sasha Berg» and the same company in the CRM" }])
     expect(found[0]?.evidence).toEqual([expect.stringMatching(/^organization:\d+$/)])
   })
 })
@@ -847,93 +870,164 @@ describe("a person on one of the owner's own accounts", () => {
   })
 })
 
-describe("one full name in two sources and nothing else in common", () => {
+describe("one first and last name (the owner's ruling, 2026-12-03)", () => {
   const TG: AccountKey = { provider: "telegram", account: "1" }
   const MAIL: AccountKey = { provider: "email", account: "me@pochta.test" }
-  const nameProposals = async (store: MessageStore) =>
-    (await store.people.linkProposals({ limit: 50, offset: 0 })).items.filter(({ signal }) => signal === "name")
+  const sourcesOf = async (store: MessageStore, provider: string, id: string) =>
+    (await store.people.personOf({ provider, id }))?.identities.map((one) => `${one.provider}:${one.id}`).sort()
 
-  it("proposes a Telegram contact and a mail sender written in Latin, and the owner's confirm makes one person", async () => {
+  it("merges a Telegram contact and a mail sender written in Latin, as a recorded rule merge", async () => {
     const store = await open()
     await store.people.savePeople(TG, [{ id: "11", name: "Анна Рябова" }])
     await store.people.savePeople(MAIL, [{ id: "anna.ryabova@semya.test", name: "Anna Ryabova" }])
 
     const scan = await store.people.scanMatches({ full: true })
 
-    expect(scan.merged).toEqual([])
-    const [proposal, ...rest] = await nameProposals(store)
-    expect(rest).toEqual([])
-    expect(proposal).toMatchObject({
-      joins: "person",
-      score: 0.4,
-      reason: expect.stringContaining("the address spells"),
-    })
-    expect(await uidOf(store, "telegram", "11")).not.toBe(await uidOf(store, "email", "anna.ryabova@semya.test"))
-
-    await store.people.decideLink(proposal?.id as string, { confirm: true, by: "owner" })
-
-    const person = await store.people.personOf({ provider: "telegram", id: "11" })
-    expect(person?.identities.map(({ provider }) => provider).sort()).toEqual(["email", "telegram"])
-    expect(await store.people.merges(person?.uid as string)).toHaveLength(1)
+    expect(scan.merged).toMatchObject([{ signal: "same-name" }])
+    expect(await sourcesOf(store, "telegram", "11")).toEqual(["email:anna.ryabova@semya.test", "telegram:11"])
+    const uid = await uidOf(store, "telegram", "11")
+    expect(await store.people.merges(uid)).toMatchObject([{ method: "same-name", by: "rule" }])
   })
 
-  it("reads a short form as its full name, and scores a name the address does not spell lower", async () => {
+  it("merges within one source and reads a short form as its full name", async () => {
     const store = await open()
-    await store.people.savePeople(TG, [{ id: "12", name: "Аня Рябова" }])
-    await store.people.savePeople(MAIL, [{ id: "a.r@semya.test", name: "Анна Рябова" }])
+    await store.people.savePeople(TG, [
+      { id: "12", name: "Аня Рябова" },
+      { id: "13", name: "Рябова Анна" },
+    ])
 
     await store.people.scanMatches({ full: true })
 
-    expect(await nameProposals(store)).toMatchObject([{ score: 0.3, reason: expect.stringContaining("nothing else") }])
+    expect(await uidOf(store, "telegram", "12")).toBe(await uidOf(store, "telegram", "13"))
   })
 
-  it("proposes nobody for namesakes, relatives, near names, a first name alone or two accounts of one source", async () => {
+  it("merges every namesake, records them as namesakes, and each undo gives a person back exactly", async () => {
     const store = await open()
     await store.people.savePeople(MAX, [{ id: "22", name: "Сергей Волков" }])
+    await store.people.savePeople(TG, [{ id: "21", name: "Сергей Волков" }])
+    await store.people.savePeople(MAIL, [{ id: "s.volkov@kladovka.test", name: "Sergei Volkov" }])
+    const before = [
+      await uidOf(store, "max", "22"),
+      await uidOf(store, "telegram", "21"),
+      await uidOf(store, "email", "s.volkov@kladovka.test"),
+    ]
+
+    const scan = await store.people.scanMatches({ full: true })
+
+    expect(scan.merged.map(({ signal }) => signal)).toEqual(["same-name-namesakes", "same-name-namesakes"])
+    const kept = await uidOf(store, "telegram", "21")
+    expect(await sourcesOf(store, "telegram", "21")).toHaveLength(3)
+    const merges = await store.people.merges(kept)
+    expect(merges.map(({ method }) => method)).toEqual(["same-name-namesakes", "same-name-namesakes"])
+
+    for (const merge of merges) await store.people.undoMerge(merge.to, merge.from, "owner")
+
+    expect([
+      await uidOf(store, "max", "22"),
+      await uidOf(store, "telegram", "21"),
+      await uidOf(store, "email", "s.volkov@kladovka.test"),
+    ]).toEqual(before)
+    expect(await sourcesOf(store, "telegram", "21")).toEqual(["telegram:21"])
+    const again = await store.people.scanMatches({ full: true })
+    expect(again.merged).toEqual([])
+    expect(new Set(before).size).toBe(3)
+  })
+
+  it("leaves apart a first name alone, a short form of two names, relatives and near names", async () => {
+    const store = await open()
     await store.people.savePeople(TG, [
-      { id: "21", name: "Сергей Волков" },
       { id: "23", name: "Анна Рябова" },
       { id: "24", name: "Степан Орлов" },
       { id: "25", name: "Марина" },
+      { id: "26", name: "Саша Рябова" },
     ])
     await store.people.savePeople(MAIL, [
-      { id: "s.volkov@kladovka.test", name: "Сергей Волков" },
       { id: "alisa.ryabova@semya.test", name: "Алиса Рябова" },
       { id: "stepan.belov@kladovka.test", name: "Степан Белов" },
       { id: "marina@kladovka.test", name: "Марина" },
-      { id: "oleg.petrov@one.test", name: "Олег Петров" },
-      { id: "petrov.oleg@two.test", name: "Петров Олег" },
+      { id: "aleksandra.ryabova@semya.test", name: "Александра Рябова" },
     ])
 
     const scan = await store.people.scanMatches({ full: true })
 
     expect(scan.merged).toEqual([])
-    expect(await nameProposals(store)).toEqual([])
   })
 
-  it("never proposes again a pair the owner rejected or a merge the owner undid", async () => {
+  it("reads Alex, Kate and Steve as the one full name they stand for, in either script", async () => {
     const store = await open()
     await store.people.savePeople(TG, [
-      { id: "31", name: "Роза Хасанова" },
-      { id: "32", name: "Денис Кузьмин" },
+      { id: "41", name: "Alex Smith" },
+      { id: "42", name: "Kate Moss" },
     ])
     await store.people.savePeople(MAIL, [
-      { id: "roza.khasanova@dom.test", name: "Роза Хасанова" },
-      { id: "denis.kuzmin@kladovka.test", name: "Денис Кузьмин" },
+      { id: "a.smith@one.test", name: "Александр Smith" },
+      { id: "k.moss@one.test", name: "Katherine Moss" },
     ])
+
     await store.people.scanMatches({ full: true })
-    const proposals = await nameProposals(store)
-    const roza = proposals.find(({ reason }) => reason?.includes("Роза"))
-    const denis = proposals.find(({ reason }) => reason?.includes("Денис"))
-    await store.people.decideLink(roza?.id as string, { confirm: false, by: "owner" })
-    await store.people.decideLink(denis?.id as string, { confirm: true, by: "owner" })
-    const [merge] = await store.people.merges(await uidOf(store, "telegram", "32"))
+
+    expect(await uidOf(store, "telegram", "41")).toBe(await uidOf(store, "email", "a.smith@one.test"))
+    expect(await uidOf(store, "telegram", "42")).toBe(await uidOf(store, "email", "k.moss@one.test"))
+  })
+
+  it("still joins two namesakes the owner kept apart from a third", async () => {
+    const store = await open()
+    await store.people.savePeople(TG, [{ id: "51", name: "Ольга Белова" }])
+    await store.people.savePeople(MAX, [{ id: "52", name: "Ольга Белова" }])
+    await store.people.savePeople(MAIL, [{ id: "olga.belova@one.test", name: "Olga Belova" }])
+    for (const other of [
+      { provider: "max", id: "52" },
+      { provider: "email", id: "olga.belova@one.test" },
+    ]) {
+      const proposal = await store.people.proposeLink({
+        identity: { provider: "telegram", id: "51" },
+        with: other,
+        signal: "agent",
+        by: { bot: "helper" },
+      })
+      await store.people.decideLink(proposal.id, { confirm: false, by: "owner" })
+    }
+
+    await store.people.scanMatches({ full: true })
+
+    const telegram = await uidOf(store, "telegram", "51")
+    expect(await uidOf(store, "max", "52")).toBe(await uidOf(store, "email", "olga.belova@one.test"))
+    expect(await uidOf(store, "max", "52")).not.toBe(telegram)
+  })
+
+  it("joins two company mailboxes of one name, and unmerge parts them", async () => {
+    const store = await open()
+    await store.people.savePeople(MAIL, [
+      { id: "pro@telco.test", name: "Telco Business" },
+      { id: "b2b@telco.test", name: "telco business" },
+    ])
+
+    await store.people.scanMatches({ full: true })
+
+    const kept = await uidOf(store, "email", "pro@telco.test")
+    expect(await uidOf(store, "email", "b2b@telco.test")).toBe(kept)
+    const [merge] = await store.people.merges(kept)
     await store.people.undoMerge(merge?.to as string, merge?.from as string, "owner")
+    expect(await uidOf(store, "email", "b2b@telco.test")).not.toBe(await uidOf(store, "email", "pro@telco.test"))
+  })
+
+  it("never merges a pair the owner rejected", async () => {
+    const store = await open()
+    await store.people.savePeople(TG, [{ id: "31", name: "Роза Хасанова" }])
+    await store.people.savePeople(MAIL, [{ id: "roza.khasanova@dom.test", name: "Роза Хасанова" }])
+    const proposal = await store.people.proposeLink({
+      identity: { provider: "telegram", id: "31" },
+      with: { provider: "email", id: "roza.khasanova@dom.test" },
+      signal: "agent",
+      by: { bot: "helper" },
+      reason: "same name",
+    })
+    await store.people.decideLink(proposal.id, { confirm: false, by: "owner" })
 
     const scan = await store.people.scanMatches({ full: true })
 
-    expect(scan.proposed).toEqual([])
     expect(scan.merged).toEqual([])
-    expect(await uidOf(store, "telegram", "32")).not.toBe(await uidOf(store, "email", "denis.kuzmin@kladovka.test"))
+    expect(scan.skipped).toMatchObject([{ signal: "same-name", reason: "identity.rejected" }])
+    expect(await uidOf(store, "telegram", "31")).not.toBe(await uidOf(store, "email", "roza.khasanova@dom.test"))
   })
 })
