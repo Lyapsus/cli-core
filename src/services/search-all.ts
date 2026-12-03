@@ -29,7 +29,7 @@ import type {
 } from "../store/store.js"
 import { nearestCrmActivities } from "./crm-meaning.js"
 import { calendarAccounts, searchEvents } from "./events-search.js"
-import { excerpt } from "./excerpt.js"
+import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
@@ -93,6 +93,7 @@ export interface SearchAllRecordItem {
     | "note"
     | "document"
     | "event"
+    | "call"
     | "deal"
     | "lead"
     | "crm_file"
@@ -123,9 +124,12 @@ export interface SearchAllRecordItem {
    * after it when that line is short.
    */
   text: string
-  /** Who wrote it; `ref` is the `person:` reference where the store has one. A note has none. */
+  /**
+   * Who it is from: a message's or mail's writer, a call's other side, an event's organizer, an issue's assignee or
+   * creator, a comment's author. `ref` is the `person:` reference where the store has one. A note has none.
+   */
   from?: { name: string | null; ref: string | null }
-  /** A message's or a mail's: whether the owner wrote it. */
+  /** A message's, mail's, call's or event's: whether that person is the owner. */
   senderIsMe?: boolean
   /** A mail's people, labels and thread, as `search mail` gives them. */
   email?: MailFields
@@ -556,7 +560,7 @@ export const searchAll = async (
         account: at.account,
         title: hit.chatTitle,
         timestamp: hit.timestamp,
-        text: hit.excerpt ?? excerpt(hit.text ?? "", request.text),
+        text: hit.excerpt ?? excerpt(hit.text ?? "", request.text, 240, { whole: WHOLE_HIT_CHARS }),
         from: hit.email?.from
           ? { name: hit.email.from.name ?? hit.email.from.address, ref: hit.email.from.ref }
           : { name: hit.senderName, ref: null },
@@ -660,6 +664,7 @@ export const searchAll = async (
               title: hit.title,
               timestamp: hit.updated_at,
               text: hit.excerpt,
+              ...(hit.author === undefined ? {} : { from: { name: hit.author, ref: null } }),
               foundBy: hit.found_by,
             })),
           )
@@ -691,18 +696,23 @@ export const searchAll = async (
           hasMore ||= found.hasMore
           events = quickly(found.by, found.meaning_skipped)
           for (const hit of found.items) if (hit.meaning_score !== undefined) cosines.set(hit.ref, hit.meaning_score)
+          const sides = await store.calendar.sides(found.items.map((hit) => Number(hit.ref.slice("event:".length))))
           lists.push(
-            found.items.map((hit) => ({
-              kind: "event",
-              ref: hit.ref,
-              provider: hit.provider ?? "calendar",
-              account: hit.account ?? "",
-              ...(hit.url ? { url: hit.url } : {}),
-              title: hit.title,
-              timestamp: hit.starts_at ?? hit.updated_at,
-              text: hit.excerpt,
-              foundBy: hit.found_by,
-            })),
+            found.items.map((hit) => {
+              const side = sides.get(Number(hit.ref.slice("event:".length)))
+              return {
+                kind: side?.call ? "call" : "event",
+                ref: hit.ref,
+                provider: hit.provider ?? "calendar",
+                account: hit.account ?? "",
+                ...(hit.url ? { url: hit.url } : {}),
+                title: hit.title,
+                timestamp: hit.starts_at ?? hit.updated_at,
+                text: hit.excerpt,
+                ...(side?.from ? { from: { name: side.from.name, ref: side.from.ref }, senderIsMe: side.from.me } : {}),
+                foundBy: hit.found_by,
+              }
+            }),
           )
           accounts.push(...read.map(({ provider, account }) => ({ resource, provider, account })))
         } else if (resource === "crm") {
@@ -781,7 +791,9 @@ export const searchAll = async (
                   account: at.account,
                   title: deal.title,
                   timestamp: deal.updatedAt,
-                  text: excerpt([subject, body].filter(Boolean).join("\n"), request.text),
+                  text: excerpt([subject, body].filter(Boolean).join("\n"), request.text, 240, {
+                    whole: WHOLE_HIT_CHARS,
+                  }),
                   foundBy: ["meaning"],
                 }
                 return { hit, score }

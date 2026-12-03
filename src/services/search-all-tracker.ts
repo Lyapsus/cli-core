@@ -2,14 +2,14 @@ import { CliError } from "@wirecat/cli-base"
 import { timezoneOf } from "@wirecat/cli-base/query"
 import { hasGlobalItemIds } from "../domain/providers.js"
 import { formatReference } from "../domain/references.js"
-import { type TrackerIssue, trackerBodyOf, trackerTitleOf } from "../domain/tracker.js"
+import { type TrackerComment, type TrackerIssue, trackerBodyOf, trackerTitleOf } from "../domain/tracker.js"
 import { runEmbedders, type WarmEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
 import { plainQuery } from "../search/lucene/plain.js"
 import { questionPeriod } from "../search/question-period.js"
 import { questionLookup, questionText } from "../search/question-plan.js"
 import type { AccountKey, MessageStore, TrackerItem, TrackerNearest } from "../store/store.js"
-import { excerpt } from "./excerpt.js"
+import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
 import type { SearchAllFound, SearchAllRecordItem } from "./search-all.js"
 import {
   contentWords,
@@ -32,7 +32,9 @@ const trackerTitle = ({ kind, record }: TrackerItem): string => {
 }
 
 const trackerExcerpt = ({ kind, record }: TrackerItem, query: string): string =>
-  excerpt([trackerTitleOf(kind, record), trackerBodyOf(kind, record)].filter(Boolean).join("\n"), query)
+  excerpt([trackerTitleOf(kind, record), trackerBodyOf(kind, record)].filter(Boolean).join("\n"), query, 240, {
+    whole: WHOLE_HIT_CHARS,
+  })
 
 /**
  * One hit per tracker item, best first: the copies other sign-ins hold of one item (`items` maps a hit's ref to the
@@ -176,7 +178,28 @@ export const trackerLane = async (
           cosines,
           items,
         )
-  return { hits, records, hasMore: found.hasMore, tracker, ...(meaningReason ? { meaningReason } : {}) }
+  const named = await Promise.all(hits.map((hit) => withPerson(store, hit, records.get(hit.ref))))
+  return { hits: named, records, hasMore: found.hasMore, tracker, ...(meaningReason ? { meaningReason } : {}) }
+}
+
+/** An issue's user is its assignee, else its creator; a comment's is its author. */
+const userOf = (item: TrackerItem): string | null | undefined =>
+  item.kind === "issue"
+    ? ((item.record as TrackerIssue).assignee ?? (item.record as TrackerIssue).creator)
+    : item.kind === "comment"
+      ? (item.record as TrackerComment).author
+      : undefined
+
+/** The hit with its user's name, as a message hit has its sender's. */
+const withPerson = async (
+  store: MessageStore,
+  hit: SearchAllRecordItem,
+  item: TrackerItem | undefined,
+): Promise<SearchAllRecordItem> => {
+  const id = item === undefined ? undefined : userOf(item)
+  if (!id) return hit
+  const user = await store.tracker.get({ provider: hit.provider, account: hit.account }, "user", id)
+  return user === undefined ? hit : { ...hit, from: { name: user.record.name, ref: null } }
 }
 
 /** One hit of `searchTracker`: the record beside how `search all` shows it. */
