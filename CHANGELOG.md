@@ -5,6 +5,38 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.11.2 — 03.12.2026
+
+### Added
+
+- **Recording rules run.** `recordings start|stop|status` process new calls and meetings in the background, off until
+  the owner starts it. `recordings rules run` does it now, and `recordings rules test` shows what a rule would take, its
+  tokens and its prompt, and saves nothing. `recordings list` and `recordings show` are the run log. The results are
+  kept on the recording, where search finds them; a CRM, Notion or folder destination is logged as skipped for now.
+- **Every failure of a rule says what happened, to which recording, why, and the command that fixes it.** A limit adds
+  the tokens used, the limit and when it resets (`recordings.limit-reached`).
+- **`models ai keys set <address>` stores a key for an address alone**, and `models ai keys remove <address>` removes
+  it. The key is typed at a hidden prompt or piped on stdin and kept in the shared keyring entry every WireCat tool
+  reads; the chosen AI model stays as it is. Only the owner runs them; an agent is refused (`ai.owner-only`).
+- **A profile's `transcribe_url` names its own transcription service.** With `transcribe_engine openai`, the audio goes
+  to `transcribe_url` when the profile sets it, else to the shared AI model's address as before, else to OpenAI's. The
+  key is the one kept for that address. An address that is not https (or http on this computer), or that carries a user
+  name, key or query, is refused before a recording is read (`model.address-refused`), and the refusal shows only its
+  scheme and host. A host offers it by declaring `transcribe_url` in its profile schema, checked with the new
+  `transcribeUrlAllowed`. `TRANSCRIBE_SETTINGS` lists it, so an owner-only guard built from that list covers it.
+- **`agentOf(env)` and its `RunAgent` are exported**: the agent whose terminal runs the tool (Claude Code, Codex and
+  others), for a CLI's own owner-only guards.
+
+### Fixed
+
+- A wrong value in a recording rule no longer prints the field's name twice, and a limit's error says its range.
+- A rule whose step names an address the AI settings refuse (Ollama off this computer) is refused when it is saved.
+- **`config set` no longer shows a refused address back**, since it may carry a key or a password.
+- **A missing or refused transcription key names a command that changes nothing else.** It named
+  `wcat models ai set openai …`, which also switched WireCat's shared AI model; it now names
+  `wcat models ai keys set <address>`. A test that pins the old message or `fix` text needs the new one.
+  `CloudSpeech.keyChangesModel` is no longer set.
+
 ## 3.11.1 — 03.12.2026
 
 ### Fixed
