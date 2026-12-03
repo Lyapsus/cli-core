@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { memoryKeyring } from "@wirecat/cli-base/testing"
@@ -85,8 +85,50 @@ describe("cloud speech for a host's recordings", () => {
     const { deps } = setUp({ transcribeWith: "openai" }, { key: false, baseUrl: "https://speech.example.test/v1" })
 
     expect(() => cloudSpeech(deps)).toThrow(
-      "no key for speech.example.test — `wcat models ai set openai --model gpt-5 --base-url https://speech.example.test/v1 --secret-stdin`",
+      "no key for speech.example.test — `wcat models ai keys set https://speech.example.test`",
     )
+  })
+
+  it("**goes to the profile's transcribe_url** over the shared model's address, with that address's key", async () => {
+    const { deps, fetch, env } = setUp(
+      { transcribeWith: "openai", transcribeUrl: "https://own.example.test/v1/" },
+      { key: false, baseUrl: "https://shared.example.test/v1" },
+    )
+    aiKeys(app, env, deps.keyring).write("https://own.example.test", KEY)
+    const speech = cloudSpeech(deps)
+
+    expect(speech).toMatchObject({ baseUrl: "https://own.example.test/v1", ownAddress: true })
+    await speech?.recognize(call, { bundle: true })
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://own.example.test/v1/audio/transcriptions")
+    expect(fetch.mock.calls[0]?.[1].headers).toEqual({ authorization: `Bearer ${KEY}` })
+  })
+
+  it("**names the transcribe_url's own address when no key is kept for it**, whatever the shared model is", () => {
+    const { deps, env } = setUp(
+      { transcribeWith: "openai", transcribeUrl: "https://own.example.test/v1" },
+      { baseUrl: "https://shared.example.test/v1" },
+    )
+    writeFileSync(aiSettingPath(env), JSON.stringify({ ai: { provider: "broken" } }))
+
+    expect(() => cloudSpeech(deps)).toThrow(
+      "no key for own.example.test — `wcat models ai keys set https://own.example.test`",
+    )
+  })
+
+  it.each([
+    "http://speech.example.test/v1",
+    `https://user:${KEY}@speech.example.test/v1`,
+    `https://speech.example.test/v1?key=${KEY}`,
+    `user:${KEY}@speech.example.test`,
+    123,
+    ["https://speech.example.test/v1"],
+  ])("**refuses a transcribe_url it cannot use and never shows a key in it** (%#)", (transcribeUrl) => {
+    const { deps } = setUp({ transcribeWith: "openai", transcribeUrl })
+    const refused = () => cloudSpeech({ ...deps, profile: "office" })
+
+    expect(refused).toThrow("transcribe_url")
+    expect(refused).toThrow("`pbx office config set transcribe_engine local`")
+    expect(refused).not.toThrow(KEY)
   })
 
   it("**refuses with local only on**, and in a read-only process, before any audio is read", () => {
@@ -120,7 +162,7 @@ describe("cloud speech for a host's recordings", () => {
     )
 
     await expect(cloudSpeech({ ...deps, fetch: refusing })?.recognize(call, { bundle: true })).rejects.toThrow(
-      "speech.example.test refused the key (HTTP 401, invalid_api_key) — set it again with `wcat models ai set openai --model gpt-5 --base-url",
+      "speech.example.test refused the key (HTTP 401, invalid_api_key) — set it again with `wcat models ai keys set https://speech.example.test`",
     )
   })
 })

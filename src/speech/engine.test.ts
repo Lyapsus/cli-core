@@ -152,8 +152,8 @@ describe("the engine a profile transcribes with", () => {
       reason: "auth.failed",
       message:
         `${new URL(service.baseUrl).host} (gpt-transcribe) refused the key; store the right one: ` +
-        `\`wcat models ai set openai --model gpt-5-mini --base-url ${service.baseUrl} --secret-stdin\``,
-      fix: `wcat models ai set openai --model gpt-5-mini --base-url ${service.baseUrl} --secret-stdin`,
+        `\`wcat models ai keys set ${new URL(service.baseUrl).origin}\``,
+      fix: `wcat models ai keys set ${new URL(service.baseUrl).origin}`,
       stopsRun: true,
     })
     expect(JSON.stringify([failure, notify.mock.calls, String(error)])).not.toContain(KEY)
@@ -187,8 +187,26 @@ describe("the engine a profile transcribes with", () => {
   it("**without a key for an address off this computer, refuses before any audio**, naming wcat's command", () => {
     const { deps } = setUp({ transcribe_engine: "openai" })
     expect(() => transcriptionEngine(deps)).toThrow(
-      "no key for api.openai.com — `wcat models ai set openai --model gpt-5-mini --secret-stdin` (it also makes OpenAI the shared AI model), or OPENAI_API_KEY",
+      "no key for api.openai.com — `wcat models ai keys set https://api.openai.com`, or OPENAI_API_KEY",
     )
+  })
+
+  it("**sends to the profile's transcribe_url**, and an unreachable one points at the profile's config", async () => {
+    const service = await fakeService(json(200, { text: "алло" }))
+    const { deps } = setUp(
+      { transcribe_engine: "openai", transcribe_url: service.baseUrl },
+      { baseUrl: "https://shared.example.test/v1" },
+    )
+    const engine = transcriptionEngine(deps)
+
+    expect(engine.label).toBe(`${new URL(service.baseUrl).host} (gpt-transcribe)`)
+    await engine.recognize(silence)
+    expect(service.seen[0]?.path).toBe("/v1/audio/transcriptions")
+    const failure = engine.failure(
+      new CliError("validation_error", "any", { reason: "network.failed" }),
+      "meetings transcribe id:7",
+    )
+    expect(failure?.message).toContain("(`beeline work config show`)")
   })
 
   it("**names the network, the rate limit and an unreadable format** with the command that runs the recording again", () => {
@@ -206,9 +224,15 @@ describe("the engine a profile transcribes with", () => {
     expect(failed("audio.unreadable")).toMatchObject({ stopsRun: false, fix: null })
     expect(failed("audio.needs-ffmpeg")?.message).toContain("install ffmpeg")
     expect(failed("transcription.model-unknown")).toMatchObject({
-      fix: "beeline work config unset transcribe_model",
+      fix: "beeline work config set transcribe_engine local",
       stopsRun: true,
     })
+    expect(failed("transcription.model-unknown")?.message).toContain("transcribe_url")
+    const named = transcriptionEngine({ ...deps, configured: { ...deps.configured, transcribe_model: "whisper-9" } })
+    expect(
+      named.failure(new CliError("validation_error", "any", { reason: "transcription.model-unknown" }), "any"),
+    ).toMatchObject({ fix: "beeline work config unset transcribe_model" })
+    expect(failed("network.failed")?.message).toContain("`wcat models ai show`")
     expect(engine.failure(new Error("library text"), "meetings transcribe id:7")).toBeUndefined()
   })
 
