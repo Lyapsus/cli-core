@@ -1,5 +1,5 @@
 import type { ProviderEntry } from "../domain/providers.js"
-import type { AppIdentity } from "../ports/app.js"
+import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import type { MessageStore } from "../store/store.js"
 
 /**
@@ -21,6 +21,7 @@ export const openAppStore = async (
     path: storePath(env),
     env,
     command: app.command,
+    storeKey: storeKeyOf(app),
     version: app.version,
     ...(readOnly ? { readOnly } : {}),
   })
