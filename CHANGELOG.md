@@ -5,6 +5,25 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.14.1 — 05.12.2026
+
+### Added
+
+- **`importedReadCommands` (experimental) mounts the message reads for a provider that only an import fills.** It
+  gives a CLI such as `lnkd` `chats list|show`, `messages list|show|context` and `search messages` over the local
+  store, with cli-core's own query words and output. It mounts no write and no live command, and nothing connects: a
+  read answers from what the CLI's sync wrote. It takes only a provider marked `imported` in the registry (`linkedin`,
+  `phone`, `import`). Its reads and their help name `sync`, never `serve`, since such a CLI has no `serve`.
+
+### Fixed
+
+- **A call copied again keeps one client when the source names it differently now (`SourceParticipant.replaces`).**
+  A call copied before the owner set a phone region stored its client as `number:7…`; copied again it became
+  `phone:+7…`, and the store kept both, so the call had the same client twice. Given the old id, the store moves that
+  participant to the new identity; when both rows exist already, the transcript and chat lines follow to the kept row
+  and the old row goes. Only calls copied again are fixed. A person linked by hand to the old identity stays linked to
+  it, not to the new one. The memory test store ignores `replaces`.
+
 ## 3.14.0 — 05.12.2026
 
 ### Added
