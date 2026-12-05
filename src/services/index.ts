@@ -584,6 +584,7 @@ export {
   type MemoriesQuery,
   searchMemoriesQuery,
 } from "./memories-search.js"
+export { embedImportedMessages } from "./message-vectors.js"
 export type { MeaningLane, MeaningSkipped } from "./messages-discovery.js"
 export { meaningLane } from "./messages-meaning.js"
 export type { QueryMetadata, SearchCoverage } from "./messages-search.js"
@@ -640,6 +641,7 @@ export {
   parseProposalIds,
   proposalRegistry,
 } from "./proposals/index.js"
+export { embedBusinessRecords } from "./records-meaning.js"
 export type { RetentionQuery, RetentionService } from "./retention.js"
 export { retentionService } from "./retention.js"
 export {
