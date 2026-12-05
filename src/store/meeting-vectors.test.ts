@@ -83,13 +83,16 @@ describe("meeting transcript vectors", () => {
       await store.close()
     }
   })
-  it("rejects oversize input before replacing any chunk set and validates scope/cancellation/dimensions", async () => {
+  it("leaves an oversize transcript unsplit with its chunk set kept and validates scope/cancellation/dimensions", async () => {
     const { store, accountId, path } = await fixture()
     try {
       await store.meetingVectors.rebuild({ accountId })
       const before = await store.meetingVectors.status({ accountId, model: "invented-model" })
-      await expect(store.meetingVectors.rebuild({ accountId, maxTextBytes: 1 })).rejects.toMatchObject({
-        code: "validation_error",
+      expect(await store.meetingVectors.rebuild({ accountId, maxTextBytes: 1 })).toMatchObject({
+        transcripts: 0,
+        chunks: 0,
+        skipped: 1,
+        hasMore: false,
       })
       expect(await store.meetingVectors.status({ accountId, model: "invented-model" })).toEqual(before)
       await expect(store.meetingVectors.rebuild({ accountId, signal: AbortSignal.abort() })).rejects.toBeDefined()
@@ -148,14 +151,14 @@ it("rolls back model results when cancellation arrives during the write transact
   }
 })
 
-it("rejects aggregate text budgets and stale chunks before exposing mismatched evidence", async () => {
+it("pages by the aggregate text budget and rejects stale chunks before exposing mismatched evidence", async () => {
   const { store, accountId, input, path } = await fixture()
   try {
     await store.meetingVectors.rebuild({ accountId })
     const current = await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10 })
-    await expect(
-      store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10, maxTextBytes: 1 }),
-    ).rejects.toMatchObject({ code: "validation_error" })
+    expect(
+      await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10, maxTextBytes: 1 }),
+    ).toEqual({ items: [], hasMore: false, skipped: current.items.length })
     await expect(
       store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10, afterHash: "bad" }),
     ).rejects.toMatchObject({ code: "validation_error" })
@@ -188,9 +191,51 @@ it("rejects aggregate text budgets and stale chunks before exposing mismatched e
     ).toContain("Invented changed text")
     input.meeting.externalId = "second-invented-occurrence"
     await store.meetings.saveMeeting(input)
-    await expect(store.meetingVectors.rebuild({ accountId, maxTextBytes: 100 })).rejects.toMatchObject({
-      code: "validation_error",
+    expect(await store.meetingVectors.rebuild({ accountId, maxTextBytes: 100 })).toMatchObject({
+      transcripts: 1,
+      skipped: 1,
+      hasMore: false,
     })
+  } finally {
+    await store.close()
+  }
+})
+
+it("ends a page of passages where the next transcript would pass the text budget, and the cursor goes on", async () => {
+  const { store, accountId, input, path } = await fixture()
+  try {
+    input.meeting.externalId = "second-invented-occurrence"
+    input.transcripts[0].rows[0].text = "Bob Sample will send the invoice. ".repeat(100)
+    await store.meetings.saveMeeting(input)
+    await store.meetingVectors.rebuild({ accountId })
+    const db = await openCache(path)
+    const sizes = db
+      .prepare(
+        "SELECT sum(coalesce(length(CAST(text AS BLOB)),0) + coalesce(length(CAST(speaker_name AS BLOB)),0) + 3) AS bytes FROM meeting_transcript_rows GROUP BY meeting_transcript_id",
+      )
+      .all()
+      .map((row) => Number(row.bytes))
+    db.close()
+    const maxTextBytes = Math.max(...sizes)
+    const paged: string[] = []
+    let pages = 0
+    let afterHash: string | undefined
+    for (;;) {
+      const page = await store.meetingVectors.chunksToEmbed("invented-model", {
+        accountId,
+        limit: 10,
+        maxTextBytes,
+        ...(afterHash === undefined ? {} : { afterHash }),
+      })
+      pages++
+      expect(page.items.length).toBeGreaterThan(0)
+      paged.push(...page.items.map(({ hash }) => hash))
+      if (!page.hasMore) break
+      afterHash = page.nextHash
+    }
+    const all = await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10 })
+    expect(pages).toBeGreaterThan(1)
+    expect(paged).toEqual(all.items.map(({ hash }) => hash))
   } finally {
     await store.close()
   }
