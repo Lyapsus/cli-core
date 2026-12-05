@@ -2,7 +2,7 @@ import { createInterface } from "node:readline"
 import { envelopeOfIcs, type IcsEnvelopeOptions } from "../calendar/index.js"
 import type { ExportFile, ImportIssue } from "../domain/imports/files.js"
 import { envelopeOfGoogleContacts, type GoogleContactsOptions } from "../domain/imports/google-contacts.js"
-import { envelopeOfLinkedin, type LinkedinOptions } from "../domain/imports/linkedin.js"
+import { type LinkedinOptions, readLinkedinExport } from "../domain/imports/linkedin.js"
 import { envelopeOfWhatsapp, type WhatsappOptions } from "../domain/imports/whatsapp.js"
 import {
   type EnvelopeOptions,
@@ -17,8 +17,17 @@ import {
   recordErrors,
 } from "../domain/records.js"
 import { envelopeOfVcard, type VcardIssue, type VcardOptions } from "../domain/vcard.js"
-import { type RecordsRun, type RelationshipCounts, type RunItem, waitingPointer } from "../store/index.js"
+import {
+  type CompleteRun,
+  type RecordsRun,
+  type RelationshipCounts,
+  type RunItem,
+  type Sweep,
+  waitingPointer,
+} from "../store/index.js"
 import type { MessageStore } from "../store/store.js"
+
+export type { Sweep, SweptUnit } from "../store/index.js"
 
 export interface IngestOptions {
   /** The account the caller means; the envelope's `source.account` must be this one. */
@@ -74,6 +83,8 @@ export interface IngestReceipt {
   errors: IngestError[]
   /** A list stopped at 1000 entries; the counts are exact. */
   truncated: boolean
+  /** A complete import only (`ingestLinkedin`'s `complete`): what no part of the source lists anymore, per part. */
+  sweep?: Sweep
 }
 
 const emptyReceipt = (dryRun: boolean, errors: IngestError[]): IngestReceipt => ({
@@ -121,6 +132,7 @@ const receiptOf = (dryRun: boolean, source: EnvelopeSource, run: RecordsRun): In
   notices: run.notices,
   errors: run.errors,
   truncated: run.truncated,
+  ...(run.sweep ? { sweep: run.sweep } : {}),
 })
 
 const itemOf = (record: unknown, index: number): RunItem => {
@@ -140,16 +152,29 @@ const refusedAll = (dryRun: boolean, errors: IngestError[], onIssue?: (issue: In
  * project is linked by an exact strong identifier, or made. What feeds money totals becomes a proposal: an import
  * never writes confirmed money.
  */
-export const ingest = async (
+export const ingest = (store: Pick<MessageStore, "records">, envelope: unknown, options: IngestOptions) =>
+  ingestFrom(store, envelope, options)
+
+/** `ingest`, with the parts of the source each record came from, for a converter that knows them. */
+const ingestFrom = async (
   store: Pick<MessageStore, "records">,
   envelope: unknown,
   { account, dryRun = false, chunk = 1000, onIssue }: IngestOptions,
+  { unitsOf, complete }: { unitsOf?: Map<string, string[]>; complete?: CompleteRun } = {},
 ): Promise<IngestReceipt> => {
   const broken = envelopeErrors(envelope, account)
   if (broken.length > 0) return refusedAll(dryRun, broken, onIssue)
   const { source, records, options } = envelope as RecordsEnvelope
-  const items = (records as unknown[]).map(itemOf)
-  return receiptOf(dryRun, source, await store.records.run(source, items, { dryRun, chunk, options, onIssue }))
+  const items = (records as unknown[]).map((record, index) => {
+    const item = itemOf(record, index)
+    const units = unitsOf?.get(item.record.key)
+    return units ? { ...item, units } : item
+  })
+  return receiptOf(
+    dryRun,
+    source,
+    await store.records.run(source, items, { dryRun, chunk, options, onIssue, ...(complete ? { complete } : {}) }),
+  )
 }
 
 /** The lines of a file or of stdin, one at a time, never the whole text. */
@@ -210,16 +235,27 @@ export const ingestVcard = async (
   return { ...(await ingest(store, envelope, options)), vcard: issues }
 }
 
-export interface IngestLinkedinOptions extends IngestOptions, Omit<LinkedinOptions, "account"> {}
+export interface IngestLinkedinOptions extends IngestOptions, Omit<LinkedinOptions, "account"> {
+  /**
+   * The files are one whole archive or snapshot, every file read to its end. Each record keeps the files that listed
+   * it; one whose every file is here and lists it no more is deleted, and a file not given deletes nothing. A file cut
+   * short must not be given as complete: what it no longer lists would go, within the guard (`Sweep`).
+   */
+  complete?: Omit<CompleteRun, "units" | "unread">
+}
 
 /** A LinkedIn archive (its files or the zip, `isLinkedinArchive`) through `envelopeOfLinkedin`, then `ingest`. */
 export const ingestLinkedin = async (
   store: Pick<MessageStore, "records">,
   files: ExportFile[],
-  { provider, batchId, ...options }: IngestLinkedinOptions,
+  { provider, batchId, complete, ...options }: IngestLinkedinOptions,
 ): Promise<IngestReceipt & { export: ImportIssue[] }> => {
-  const { envelope, issues } = envelopeOfLinkedin(files, { provider, account: options.account, batchId })
-  return { ...(await ingest(store, envelope, options)), export: issues }
+  const { envelope, issues, units } = readLinkedinExport(files, { provider, account: options.account, batchId })
+  const receipt = await ingestFrom(store, envelope, options, {
+    unitsOf: units.of,
+    ...(complete ? { complete: { ...complete, units: units.whole, unread: units.unread } } : {}),
+  })
+  return { ...receipt, export: issues }
 }
 
 export interface IngestGoogleContactsOptions extends IngestOptions, Omit<GoogleContactsOptions, "account"> {}
