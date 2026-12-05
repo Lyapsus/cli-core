@@ -5,6 +5,39 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.14.2 — 05.12.2026
+
+### Added
+
+- **A complete LinkedIn import deletes what LinkedIn no longer has (store version 90).** `ingestLinkedin` takes
+  `complete: { since, allowDeletions? }` when its files are one whole archive or snapshot. Each record now remembers
+  the files that listed it (`records.units`, additive). A record whose every file was read and lists it no more is
+  deleted as a sent `delete` is. A file missing from the import deletes nothing, and a person a message still names
+  stays when the connection is gone. A record the import refused is never deleted. The receipt's `sweep` counts, per
+  file, what it no longer lists and what was deleted, and says why a file was held: a row it could not read, an empty
+  list, or more than half of ten or more records gone, until `allowDeletions` covers the count. Before, a message or connection removed on LinkedIn stayed
+  in the store for good ([records envelope](docs/storage/records-envelope.md#a-complete-import)).
+- **`posts create` takes the text inline with `--text <text>`.** Every content CLI gets it, the draft-first ones
+  (wordpress-cli) and a channel that publishes on create (lnkd), and a draft-first `posts update` takes it too.
+  `--text-file <path|->` stays. Give one of the two: both are refused with `validation_error` (`content.text-twice`)
+  before anything is opened or sent, in `--dry-run` too. A post with neither is refused as before when it would be
+  empty (`content.empty`): a draft still may have only a title, and a channel post only a link or a file.
+- **A channel that publishes on create can require `--visibility` (`visibilityRequired: true`).** Its `posts create`
+  then has no default visibility: a create without `--visibility` is refused with `validation_error`
+  (`content.visibility`), and `details.values` lists the choices. A channel that does not set it keeps the first value
+  as its default. `--dry-run` shows the visibility the post would get in `plan.changes`, and refuses what the run
+  would refuse. `contentPublishContract` takes the channel's `publishing` and publishes at each visibility it declares
+  ([content](docs/dev/CONTENT.md#a-channel-that-publishes-on-create)).
+
+### Fixed
+
+- **MCP entries name Node by the stable link `~/.local/share/wirecat/node`, as `server install` does.** `mcp add`,
+  `mcp config` and `bot mcp config` wrote nvm's versioned Node (`~/.nvm/versions/node/v24.19.0/bin/node`), and a
+  script installed with npm under it, into the client's config, so the entry broke once that Node version was
+  removed. When the stable link leads to the Node that runs, the entry now names the link for both. A link to another
+  Node version leaves the paths as they are, since a native module built for this Node would not load under it. Run
+  `<cli> <profile> mcp add <client>` once to rewrite an entry.
+
 ## 3.14.1 — 05.12.2026
 
 ### Added
