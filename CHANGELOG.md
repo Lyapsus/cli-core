@@ -5,6 +5,47 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.14.4 — 05.12.2026
+
+### Added
+
+- **A change card can carry its parts.** A code source that reads a change's files, revisions, reviews and comments
+  in the same request as its card (GitHub's GraphQL) puts them in `CodeChange.parts`. `store.code.save` stores them
+  as the change's queued read would, in the same transaction as the card, so a page of cards needs no request per
+  change, and a run stopped after the cards leaves nothing to read one by one. A part left out is read through
+  `part` as before ([code](docs/dev/CODE.md#the-port)).
+- **`traits.revisionFiles: "outside-changes"`** reads a revision's file list only when no stored change lists it or
+  merged as it: the change's files already say what its revisions touched. The default stays `"all"`.
+- **A long `sync` in text says how far it got.** After ten seconds, and then every ten seconds, it prints
+  `sync: <n> saved so far, still reading` on stderr. Under `--json` nothing changes, and a short sync stays silent.
+- **A sign-in where the person enters a code on the provider's page (RFC 8628 device flow).** `devicePreset({ id,
+  name, client, deviceUrl, tokenUrl, scopes, rotating })` with `oauthSessionCommand({ …, signIn: "device" })` gives
+  a CLI `session start | status | end | list` for GitHub Apps, the Microsoft identity platform or Google's
+  limited-input devices, with a public client id and no secret. At a terminal it shows the code first, then the
+  page, and opens the page on Enter (`--no-browser` only prints it). Under `--json` it sends `open_url`, then
+  `pairing_code` with a new optional `url`, so a WireCat Desktop that does not read `url` still shows the code with
+  `where`. It polls at the provider's interval and 5 s slower after each `slow_down`, and stops when the code or
+  the run's deadline ends. The person's refusal is `oauth.declined`, an expired code `oauth.timeout`, and an app
+  with device sign-in off or a wrong client id `sign-in.client-rejected`. The access token, the refresh token, both
+  ends and the client id go into the profile's one keyring entry; `session status` adds `refresh_expires_at`.
+  Neither code reaches an answer, an error or a run record.
+- **`oauthKeeper({ app, providerId, profile, preset, env, keyring })`** is the keeper `session start` signs in
+  with, for a CLI's own requests: it refreshes before expiry under the entry's lock, and with a preset whose refresh
+  token rotates, a run with moved folders refuses to refresh (`oauth.moved-rotating`) instead of leaving the
+  owner's sign-in with a dead token.
+- **`fakeDeviceFlow()` in `@wirecat/cli-core/testing`:** a device-flow server as a `fetch`, GitHub's flavour by
+  default (errors answered with 200): pending, `slow_down`, approval, expiry, refusal, device sign-in off, and
+  refresh tokens that work once.
+
+### Fixed
+
+- **A native list reads `f>=A f<B` as the range `f:[A TO B}`.** Two bounds of one field were refused with "only once
+  here", though it is how people and agents write a range first. A field that comes twice in any other way is still
+  refused, and the error now shows the range form, so a caller without network does not need the docs link.
+- **A token answer with an OAuth `error` and HTTP 200 is a refused sign-in (`oauth.expired`), not an unreadable
+  answer (`oauth.invalid-response`).** GitHub refuses a used or revoked refresh token that way. A provider's
+  `refresh_token_expires_in` is kept as the entry's `refreshExpiresAt`.
+
 ## 3.14.3 — 05.12.2026
 
 ### Added
