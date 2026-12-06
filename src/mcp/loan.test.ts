@@ -37,7 +37,7 @@ describe("a connection a call borrows", () => {
     expect(released).toEqual(["released"])
   })
 
-  it("drops one that arrives after the call ended, and tells whoever still waits for it", async () => {
+  it("refuses one that arrives after the call ended, and tells whoever still waits for it", async () => {
     let hand: ((adapter: MessengerAdapter, release: () => Promise<void>) => void) | undefined
     const loan = new ConnectionLoan(
       sessionOf((lend) => {
@@ -64,7 +64,7 @@ describe("a connection a call borrows", () => {
     expect((refusal as CliError).code).toBe("cancelled")
   })
 
-  it("releases a late one exactly once, before the end settles", async () => {
+  it("gives a late one back unclosed, before the end settles", async () => {
     let hand: ((adapter: MessengerAdapter, release: () => Promise<void>) => void) | undefined
     const loan = new ConnectionLoan(
       sessionOf((lend) => {
@@ -87,7 +87,8 @@ describe("a connection a call borrows", () => {
     hand?.(adapter, async () => void released.push("released"))
     await ending
 
-    expect(released).toEqual(["released"])
+    expect(settled).toBe(true)
+    expect(released).toEqual([])
   })
 
   it("keeps it when the answer is harmless, and swallows a close that fails", async () => {

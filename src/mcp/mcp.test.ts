@@ -3288,7 +3288,7 @@ describe("sending over MCP", () => {
     open()
   })
 
-  it("drops the connection a cancelled call was still opening, and the queue goes on", async () => {
+  it("gives back the connection a cancelled call was still opening, and the queue goes on", async () => {
     let opened: () => void = () => {}
     const opening = new Promise<void>((resolve) => {
       opened = resolve
@@ -3323,7 +3323,7 @@ describe("sending over MCP", () => {
     } finally {
       vi.useRealTimers()
     }
-    // The connection the cancelled call asked for opens now: the loan is dropped rather than left held.
+    // The connection the cancelled call asked for opens now: the loan gives it back rather than holding it.
     opened()
     const third = await write("third")
 

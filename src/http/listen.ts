@@ -48,7 +48,8 @@ const toRequest = async (
   return new Request(new URL(incoming.url ?? "/", origin), {
     method,
     headers,
-    // A client that hangs up stops the call it was waiting for: the transport tears a run down on this signal.
+    // A client that hangs up stops the call it was waiting for. Only the per-request transport of current clients tears a
+    // run down on this signal; a 2025-era session's transport ignores it, and such a client cancels by message.
     signal,
     ...(body ? { body } : {}),
   })
