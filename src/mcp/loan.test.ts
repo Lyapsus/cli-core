@@ -64,6 +64,32 @@ describe("a connection a call borrows", () => {
     expect((refusal as CliError).code).toBe("cancelled")
   })
 
+  it("releases a late one exactly once, before the end settles", async () => {
+    let hand: ((adapter: MessengerAdapter, release: () => Promise<void>) => void) | undefined
+    const loan = new ConnectionLoan(
+      sessionOf((lend) => {
+        hand = lend
+      }),
+      "mcp messages send",
+    )
+    loan.take(
+      () => {},
+      () => {},
+    )
+    const released: string[] = []
+    let settled = false
+    const ending = loan.end(true).then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    hand?.(adapter, async () => void released.push("released"))
+    await ending
+
+    expect(released).toEqual(["released"])
+  })
+
   it("keeps it when the answer is harmless, and swallows a close that fails", async () => {
     const released: string[] = []
     const kept = new ConnectionLoan(
