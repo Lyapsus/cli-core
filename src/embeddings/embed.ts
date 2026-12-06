@@ -60,7 +60,11 @@ export const runEmbedders = (): Pick<WarmEmbedders, "get" | "close"> => {
   }
 }
 
+/** A process that keeps its own models warm (the MCP server) gains nothing from the worker and would hold the model twice. */
+let keepsOwnModels = false
+
 export const warmEmbedders = ({ idleMs = WARM_IDLE_MS }: { idleMs?: number } = {}): WarmEmbedders => {
+  keepsOwnModels = true
   const held = new Map<string, Promise<{ close(): Promise<void> }>>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const running = new Map<string, number>()
@@ -193,10 +197,35 @@ export const loadModel = async (
   return { ort, tokenizer, session }
 }
 
+export interface EmbedderOptions {
+  threads?: number
+  engine?: EngineContext
+}
+
+/**
+ * The model through the warm embedding worker when one answers, otherwise loaded here as before
+ * ([embed-worker.ts](./embed-worker.ts)).
+ */
 export const openEmbedder = async (
   model: TextModel,
   directory: string,
-  { threads = defaultThreads(), engine }: { threads?: number; engine?: EngineContext } = {},
+  options: EmbedderOptions = {},
+): Promise<Embedder> => {
+  if (keepsOwnModels) return openLocalEmbedder(model, directory, options)
+  const { embedWorker, viaWorker } = await import("./embed-worker.js")
+  const folder = embedWorker(options.engine?.env ?? process.env)
+  if (!folder) return openLocalEmbedder(model, directory, options)
+  const { threads = defaultThreads(), engine } = options
+  return viaWorker(folder, model, directory, { threads, engine, idleMs: WARM_IDLE_MS }, () =>
+    openLocalEmbedder(model, directory, { threads, ...(engine ? { engine } : {}) }),
+  )
+}
+
+/** The model loaded in this process. */
+export const openLocalEmbedder = async (
+  model: TextModel,
+  directory: string,
+  { threads = defaultThreads(), engine }: EmbedderOptions = {},
 ): Promise<Embedder> => {
   const { ort, tokenizer, session } = await loadModel(model, directory, threads, engine)
   const typeIds = session.inputNames.includes("token_type_ids")
